@@ -1,14 +1,20 @@
 function resolveApiBase(): string {
-  const envUrl = process.env.NEXT_PUBLIC_API_URL;
-  if (envUrl && envUrl.trim()) {
-    const trimmed = envUrl.trim().replace(/\/+$/, "");
-    if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
-      return `https://${trimmed}`;
-    }
-    return trimmed;
-  }
+  // In the browser, always use relative path so requests go through Next.js /api rewrite proxy
   if (typeof window !== "undefined") {
     return "";
+  }
+  // On the server (SSR), resolve full backend URL
+  const envUrl = process.env.BACKEND_URL || process.env.NEXT_PUBLIC_API_URL;
+  if (envUrl && envUrl.trim()) {
+    const trimmed = envUrl.trim().replace(/\/+$/, "");
+    if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+      return trimmed;
+    }
+    const hostPart = trimmed.split("/")[0].split(":")[0];
+    if (!hostPart.includes(".") || hostPart.endsWith(".internal") || hostPart === "localhost") {
+      return `http://${trimmed}`;
+    }
+    return `https://${trimmed}`;
   }
   return "http://localhost:8000";
 }

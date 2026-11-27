@@ -63,9 +63,9 @@ services:
     autoDeploy: true
     envVars:
       - key: NODE_VERSION
-        value: "18.20.0"
+        value: "20.18.0"
       - key: NEXT_PUBLIC_API_URL
         fromService:
           type: web
           name: compliance-copilot-backend
-          property: host
+          property: hostport
