@@ -1,0 +1,71 @@
+# Render Blueprint Specification for AI Regulatory Change & Compliance Copilot
+# Docs: https://render.com/docs/blueprint-spec
+
+version: "1"
+
+services:
+  # ---------------------------------------------------------------------------
+  # 1. FastAPI Backend API Service (Render Free Tier Compatible)
+  # ---------------------------------------------------------------------------
+  - type: web
+    name: compliance-copilot-backend
+    runtime: python
+    region: oregon
+    plan: free # Runs on Render Free Tier (512MB RAM, 0.1 CPU). Change to 'starter' ($7/mo) if persistent disk is needed.
+    buildCommand: "pip install --upgrade pip && pip install -r requirements.txt"
+    startCommand: "gunicorn -w 2 -k uvicorn.workers.UvicornWorker api.main:app --bind 0.0.0.0:$PORT --timeout 120"
+    healthCheckPath: "/api/health"
+    autoDeploy: true
+    # NOTE: Persistent disk is only supported on 'starter' plan or higher ($7/mo).
+    # On Free Tier, SQLite & ChromaDB use local ephemeral storage (data/) which auto-initializes on startup.
+    # To enable persistent storage, change plan to 'starter' and uncomment the disk section below:
+    # disk:
+    #   name: compliance-data
+    #   mountPath: /var/data
+    #   sizeGB: 5
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11.9"
+      - key: GEMINI_MODEL
+        value: "gemini-3.5-flash"
+      - key: GEMINI_MAX_OUTPUT_TOKENS
+        value: "16384"
+      - key: GEMINI_TIMEOUT_SECONDS
+        value: "120"
+      - key: OBLIGATION_BATCH_SIZE
+        value: "3"
+      - key: GEMINI_API_KEY
+        sync: false # Set in Render Dashboard -> Environment
+      - key: LLM_PROVIDER
+        value: "gemini"
+      - key: LLM_ENABLED
+        value: "true"
+      - key: LLM_CACHE_ENABLED
+        value: "true"
+      - key: EMBEDDING_MODEL
+        value: "BAAI/bge-small-en-v1.5"
+      - key: LOG_LEVEL
+        value: "INFO"
+      - key: CORS_ORIGINS
+        value: "*"
+
+  # ---------------------------------------------------------------------------
+  # 2. Next.js Frontend Service (Render Free Tier)
+  # ---------------------------------------------------------------------------
+  - type: web
+    name: compliance-copilot-frontend
+    runtime: node
+    region: oregon
+    plan: free
+    rootDir: frontend
+    buildCommand: "npm install && npm run build"
+    startCommand: "npm run start -- -p $PORT"
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "18.20.0"
+      - key: NEXT_PUBLIC_API_URL
+        fromService:
+          type: web
+          name: compliance-copilot-backend
+          property: host

@@ -1,0 +1,49 @@
+You are evaluating whether retrieved internal organizational policies or controls address a specific regulatory compliance obligation.
+
+Regulatory Obligation:
+- Obligation ID: {{obligation_id}}
+- Requirement: {{requirement}}
+- Obligation Type: {{obligation_type}}
+- Regulatory Action: {{regulatory_action}}
+- Applicable Entity: {{applicable_entity}}
+- Applicability Conditions: {{applicability_conditions}}
+- Deadline: {{deadline_text}} (Date: {{deadline_date}}, Type: {{deadline_type}})
+- Regulatory Citation Status: {{citation_status}}
+- Verbatim Regulatory Quote: {{source_quote}}
+- Source Document & Clause: {{source_reference}}
+
+Retrieved Internal Policy / Control Evidence:
+{{retrieved_evidence}}
+
+Mandatory Evaluation Rules:
+1. Evaluate coverage strictly using the retrieved internal policy/control passages above. Never invent policy statements, policy IDs, chunk IDs, or operational effectiveness.
+2. Similar terminology alone does NOT establish coverage. Verify whether every material component, frequency, approval body, and condition in the obligation is explicitly addressed.
+3. Choose `coverage_status` strictly from:
+   - "FULL_COVERAGE": ONLY when retrieved evidence explicitly addresses ALL material components of the obligation.
+   - "PARTIAL_COVERAGE": When retrieved evidence addresses some material components, but omits required conditions, approvals, timelines, or scope.
+   - "NO_COVERAGE": ONLY when retrieved policy passages clearly do not address the requirement.
+   - "UNCLEAR": When evidence is ambiguous, overly generic, missing context, conflicting across passages, or applicability cannot be established.
+   - "NOT_APPLICABLE": ONLY when explicit evidence demonstrates the obligation does not apply to the entity/scope.
+4. Do NOT claim a control is operationally effective merely because a policy describes it.
+5. In `supporting_evidence`, cite ONLY exact `policy_id` and `chunk_id` values present in the Retrieved Internal Policy / Control Evidence block above, and copy `relevant_quotation` verbatim without paraphrasing.
+6. List every addressed requirement element in `covered_components` and every missing/unaddressed element in `uncovered_components`.
+7. Flag any ambiguities in `uncertainties` and contradictory policy statements in `conflicting_evidence`.
+
+Return ONLY valid JSON matching this schema:
+{
+  "coverage_status": "FULL_COVERAGE|PARTIAL_COVERAGE|NO_COVERAGE|UNCLEAR|NOT_APPLICABLE",
+  "coverage_explanation": "concise evidence-based explanation",
+  "covered_components": ["string"],
+  "uncovered_components": ["string"],
+  "uncertainties": ["string"],
+  "conflicting_evidence": ["string"],
+  "supporting_evidence": [
+    {
+      "policy_id": "exact policy_id from retrieved evidence",
+      "chunk_id": "exact chunk_id from retrieved evidence",
+      "section_reference": "section number/title or null",
+      "relevant_quotation": "exact verbatim quotation from the retrieved chunk"
+    }
+  ],
+  "mapping_notes": ["string"]
+}

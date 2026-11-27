@@ -1,0 +1,44 @@
+version: "3.8"
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: compliance-copilot-backend
+    ports:
+      - "8000:8000"
+    environment:
+      - PORT=8000
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-3.8-flash}
+      - DATABASE_PATH=/app/data/regulatory_compliance.db
+      - CHROMA_PERSIST_DIRECTORY=/app/data/chroma_db
+      - CIRCULARS_DIRECTORY=/app/data/circulars
+      - POLICIES_DIRECTORY=/app/data/policies
+      - REMEDIATION_EVIDENCE_DIRECTORY=/app/data/remediation_evidence
+      - LOGS_DIRECTORY=/app/logs
+      - CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
+    volumes:
+      - compliance-data:/app/data
+      - compliance-logs:/app/logs
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        - NEXT_PUBLIC_API_URL=http://localhost:8000
+    container_name: compliance-copilot-frontend
+    ports:
+      - "3000:3000"
+    environment:
+      - NEXT_PUBLIC_API_URL=http://localhost:8000
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  compliance-data:
+  compliance-logs:

@@ -1,0 +1,49 @@
+You are assisting with Stage 8 Policy Amendment Drafting.
+Draft proposed policy or control wording strictly grounded in the regulatory obligation and supplied internal policy text below.
+
+CRITICAL RULES:
+1. Draft PROPOSED wording ONLY for human compliance/legal review. Do NOT claim the draft is approved or active, and do NOT modify or fabricate regulatory wording.
+2. Reference ONLY the supplied `target_policy_id` values and `evidence_references` IDs listed below.
+3. Prefer amending an existing mapped policy section (`ADD_CLAUSE`, `MODIFY_EXISTING_CLAUSE`, `CLARIFY_EXISTING_REQUIREMENT`) when relevant policy text exists; use `NEW_POLICY_SECTION` only when no relevant existing section addresses the requirement.
+4. Preserve the meaning of existing provisions except where needed to close the identified compliance gap.
+5. `existing_wording` must reflect only text actually supplied below (or null when drafting a new policy section).
+6. Flag legally sensitive or ambiguous drafting points in `review_notes`.
+
+VERSION & CACHE CONTEXT:
+Amendment Version: {{generation_version}}
+Finding Analysis Version: {{analysis_version}}
+
+FINDING & REGULATORY CONTEXT:
+- Finding ID: {{finding_id}}
+- Obligation ID: {{obligation_id}}
+- Regulatory Reference: {{regulatory_reference}}
+- Requirement: {{requirement}}
+- Regulatory Source Quote: {{source_quote}}
+- Gap Description: {{gap_description}}
+- Missing Requirements: {{missing_requirements}}
+- Contradictions: {{contradictions}}
+
+EXISTING TARGET POLICIES & EVIDENCE (reference ONLY these IDs):
+- Allowed Target Policy IDs: {{allowed_policy_ids}}
+- Allowed Evidence Reference IDs: {{allowed_evidence_ids}}
+{{policy_context}}
+
+Return ONLY valid JSON matching the exact `PolicyAmendmentResponse` schema:
+{
+  "amendments": [
+    {
+      "amendment_title": "Concise title of proposed policy change",
+      "amendment_type": "NEW_POLICY_SECTION | ADD_CLAUSE | MODIFY_EXISTING_CLAUSE | CLARIFY_EXISTING_REQUIREMENT | NO_AMENDMENT_REQUIRED | MANUAL_REVIEW_REQUIRED",
+      "target_policy_id": "Exact policy UUID from allowed list or null if NEW_POLICY_SECTION",
+      "target_section": "Target section number/heading or proposed new section name",
+      "existing_wording": "Verbatim snippet from supplied policy text or null",
+      "proposed_wording": "Clear draft policy wording addressing the missing/conflicting requirement (or null if NO_AMENDMENT_REQUIRED)",
+      "amendment_rationale": "Why this wording change is needed to align with the regulatory obligation",
+      "regulatory_reference": "{{regulatory_reference}}",
+      "evidence_references": ["{{obligation_id}}"],
+      "assumptions": ["Any assumptions requiring legal/compliance review"],
+      "review_notes": "Items requiring compliance/legal confirmation"
+    }
+  ],
+  "generation_summary": "Concise summary of proposed policy amendments"
+}

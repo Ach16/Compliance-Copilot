@@ -1,0 +1,28 @@
+# Presentation Layer
+streamlit>=1.40.0
+plotly>=5.24.0
+pandas>=2.2.0
+
+# API & Production Web Server
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+python-multipart>=0.0.12
+gunicorn>=23.0.0
+httpx>=0.27.0
+
+# AI & Structured Output
+google-genai>=1.0.0
+pydantic>=2.9.0
+
+# Document Processing & Citation Verification
+pymupdf>=1.24.0
+rapidfuzz>=3.9.0
+
+# Local Embeddings & Vector Store
+sentence-transformers>=3.0.0
+chromadb>=0.5.0
+
+# Configuration & Testing
+python-dotenv>=1.0.1
+pytest>=8.3.0
+

@@ -1,0 +1,65 @@
+You are extracting structured regulatory compliance obligations from the supplied regulatory clauses only.
+
+Document Context:
+- Title: {{document_title}}
+- Authority: {{authority}}
+- Reference Number: {{reference_number}}
+
+Supplied Clauses:
+{{clauses_context}}
+
+Instructions:
+1. Analyze ONLY the supplied regulatory clauses above. Do not use outside knowledge or invent requirements.
+2. Distinguish clearly between:
+   A. Source text (verbatim quotation from the clause)
+   B. Interpretation (concise `requirement` and `regulatory_action` summary)
+   C. Extracted structured obligation metadata
+3. Separate multiple independent obligations in a single clause into distinct items in `obligations`. Do not combine unrelated obligations into one record.
+4. Classify each obligation's `obligation_type` strictly into one of:
+   - "Mandatory" (explicit binding duty: shall, must, is required to)
+   - "Advisory" (recommendation/encouragement: should, encouraged to, recommended to — never convert advisory language or permission like "may" into mandatory)
+   - "Prohibition" (explicit ban/restriction: shall not, must not, prohibited from)
+   - "Conditional" (obligation triggered only if a stated condition holds)
+   - "Reporting" (filing, reporting, notification, or disclosure requirement)
+   - "Procedural" (process, documentation, governance workflow, or operational steps)
+   - "Ambiguous" (unclear, incomplete, or potentially binding statement requiring human review)
+5. Exclude purely descriptive definitions, background recitals, or contextual statements that impose no actionable obligation; list them briefly in `non_actionable_statements` if helpful.
+6. Set `source_quote` to the EXACT verbatim substring from the supplied clause text supporting the obligation. NEVER paraphrase, rewrite, or alter `source_quote`.
+7. Preserve `source_clause_id` and `source_clause_number` from the clause header when provided. Do not invent clause numbers or page numbers.
+8. Extract `applicable_entity` and `applicability_conditions` ONLY when explicitly stated or directly supported in the clause. Set `applicability_scope` to "EXPLICIT", "INFERRED", or "UNKNOWN". Never assume all regulated entities are covered.
+9. Extract `deadline_text` verbatim when a timeline/frequency is stated, set `deadline_date` (YYYY-MM-DD) ONLY if an exact calendar date appears in the clause (never infer dates from the current date), and set `deadline_type` to one of: "FIXED_DATE", "RELATIVE", "RECURRING", "ONGOING", "EVENT_BASED", "NOT_SPECIFIED".
+10. Set `responsible_function` ONLY when explicitly stated or unambiguously indicated by the clause (never invent departments).
+11. If wording is vague, cross-references missing context, or obligations are uncertain, set `ambiguity_flag` to true and explain why in `ambiguity_reason`.
+
+Output JSON Schema Requirements:
+Return ONLY valid JSON with this exact top-level structure:
+{
+  "obligations": [
+    {
+      "requirement": "string",
+      "obligation_type": "Mandatory|Advisory|Prohibition|Conditional|Reporting|Procedural|Ambiguous",
+      "regulatory_action": "string",
+      "applicable_entity": "string or null",
+      "applicability_conditions": "string or null",
+      "applicability_scope": "EXPLICIT|INFERRED|UNKNOWN",
+      "deadline_text": "string or null",
+      "deadline_date": "YYYY-MM-DD or null",
+      "deadline_type": "FIXED_DATE|RELATIVE|RECURRING|ONGOING|EVENT_BASED|NOT_SPECIFIED",
+      "responsible_function": "string or null",
+      "source_quote": "exact verbatim quote from the supplied clause",
+      "source_clause_id": "clause id from supplied header",
+      "source_clause_number": "clause number from supplied header or null",
+      "ambiguity_flag": false,
+      "ambiguity_reason": "string or null"
+    }
+  ],
+  "non_actionable_statements": [
+    {
+      "statement_text": "string",
+      "source_clause_id": "string or null",
+      "source_clause_number": "string or null",
+      "reason": "string or null"
+    }
+  ],
+  "processing_notes": ["string"]
+}
