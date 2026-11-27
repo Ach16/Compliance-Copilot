@@ -1,0 +1,26 @@
+Attribute,Details
+Legal name,Meridian Commercial Bank Ltd.
+Type,"Scheduled commercial bank (private sector), fictional entity for testing"
+Head office,"Mumbai, Maharashtra"
+Regulator,Reserve Bank of India
+Network,"1,150 branches and 3,400 ATMs across 24 states and union territories"
+Employees,"Approx. 28,000"
+Customers,"Approx. 9.5 million (retail 9.1 million, SME and corporate 0.4 million)"
+Retail,"Savings and current accounts, minor accounts (with guardian), fixed deposits, personal and home loans, credit and debit cards"
+Digital,"Mobile banking app, internet banking, UPI, IMPS, NEFT/RTGS, wallet partnerships"
+SME and corporate,"Working capital, trade finance, cash management"
+Other,"Third-party insurance and mutual fund distribution (as a distributor, not a registered intermediary)"
+Data categories,"Identity and KYC data, contact details, financial and transaction data, credit data, biometric data (Aadhaar-based authentication), device and location data from mobile app, call recordings, employee data"
+Children's data,"Approx. 310,000 minor accounts operated by guardians; some teen-oriented savings products offered via mobile app"
+Cross-border,Analytics affiliate in Singapore receives pseudonymised transaction data; cloud disaster-recovery region in Singapore
+Data Fiduciary status,Data Fiduciary under DPDP Act. Assessment of whether the Bank is a Significant Data Fiduciary has not yet been formally completed
+Consent managers,No consent manager integration at present
+Designated DPO,None designated. Chief Compliance Officer oversees data protection
+Core banking,Finacle-class core banking system hosted in the Bank's primary data centre (Navi Mumbai); DR site in Chennai
+Payments,"In-house UPI switch interface, card switch (outsourced to a payment processor), SWIFT gateway"
+Cloud,"Hybrid. Public cloud used for analytics, CRM and mobile app backend"
+Security tooling,"SIEM, EDR, WAF, PAM for administrators, DLP on email only"
+Key outsourced services,"Card processing, cash logistics, collections agency, call centre, cloud hosting, KYC verification"
+Board committees,"Audit Committee, Risk Management Committee, IT Strategy Committee, Customer Service Committee"
+Management committees,"Operational Risk Management Committee, Information Security Steering Committee, Data Protection Committee"
+Assurance,"Internal Audit (3rd line), Compliance (2nd line), Operational Risk (2nd line)"
