@@ -27,8 +27,11 @@ function resolveApiBase(): string {
       return trimmed;
     }
     const hostPart = trimmed.split("/")[0].split(":")[0];
-    if (!hostPart.includes(".") || hostPart.endsWith(".internal") || hostPart === "localhost") {
+    if (hostPart === "localhost" || hostPart === "127.0.0.1" || hostPart.endsWith(".internal")) {
       return `http://${trimmed}`;
+    }
+    if (!hostPart.includes(".")) {
+      return process.env.RENDER ? `https://${hostPart}.onrender.com` : `http://${trimmed}`;
     }
     return `https://${trimmed}`;
   }
