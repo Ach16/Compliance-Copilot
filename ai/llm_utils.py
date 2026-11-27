@@ -12,7 +12,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TypeVar
 
-from google.genai import errors as genai_errors
+try:
+    from google.genai import errors as genai_errors
+    _GENAI_AVAILABLE = True
+except ImportError:
+    genai_errors = None  # type: ignore[assignment]
+    _GENAI_AVAILABLE = False
 
 from ai.models import LLMResponse, StructuredLLMResponse
 from utils.exceptions import LLMNotConfiguredError
@@ -66,7 +71,7 @@ def classify_llm_error(exc: Exception) -> ClassifiedLLMError:
             retryable=True,
         )
 
-    if isinstance(exc, genai_errors.APIError):
+    if genai_errors is not None and isinstance(exc, genai_errors.APIError):
         code = getattr(exc, "code", None)
         lowered = safe_msg.lower()
 

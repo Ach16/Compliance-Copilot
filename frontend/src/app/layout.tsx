@@ -1,12 +1,10 @@
 import type { Metadata } from "next";
-import { Inter } from "next/font/google";
 import "./globals.css";
-
-const inter = Inter({ subsets: ["latin"] });
+import { PersonaProvider } from "@/lib/persona";
 
 export const metadata: Metadata = {
-  title: "Compliance Copilot",
-  description: "Regulatory Intelligence and Compliance Management Platform",
+  title: "VigilantAI",
+  description: "Regulatory Intelligence & Governance",
 };
 
 export default function RootLayout({
@@ -16,8 +14,8 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className="dark">
-      <body className={`${inter.className} bg-[#020617] text-white min-h-screen antialiased`}>
-        {children}
+      <body className="font-sans bg-[#020617] text-white min-h-screen antialiased">
+        <PersonaProvider>{children}</PersonaProvider>
       </body>
     </html>
   );

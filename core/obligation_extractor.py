@@ -36,6 +36,28 @@ logger = get_logger("core.obligation_extractor")
 
 EXTRACTION_STAGE_NAME = "OBLIGATION_EXTRACTION"
 
+_EXTRACTION_PROGRESS: dict[str, dict[str, object]] = {}
+
+
+def get_extraction_progress(document_id: str) -> dict[str, object]:
+    """Return live progress for an in-flight or recently completed obligation extraction run."""
+    return dict(
+        _EXTRACTION_PROGRESS.get(
+            document_id,
+            {
+                "document_id": document_id,
+                "status": "IDLE",
+                "current_batch": 0,
+                "total_batches": 0,
+                "clauses_processed": 0,
+                "total_clauses": 0,
+                "obligations_extracted": 0,
+                "failed_batches": 0,
+                "message": "",
+            },
+        )
+    )
+
 
 class BatchError(BaseModel):
     """Details of a single batch failure during obligation extraction."""
@@ -292,7 +314,23 @@ def extract_obligations(
     ambiguous_count = 0
     total_extracted = 0
 
+    _EXTRACTION_PROGRESS[document_id] = {
+        "document_id": document_id,
+        "status": "RUNNING",
+        "current_batch": 0,
+        "total_batches": len(batches),
+        "clauses_processed": 0,
+        "total_clauses": len(eligible_clauses),
+        "obligations_extracted": 0,
+        "failed_batches": 0,
+        "message": f"Starting extraction across {len(batches)} batch(es) ({len(eligible_clauses)} clauses)...",
+    }
+
     for batch_idx, batch in enumerate(batches, start=1):
+        _EXTRACTION_PROGRESS[document_id].update({
+            "current_batch": batch_idx,
+            "message": f"Analyzing batch {batch_idx} of {len(batches)}...",
+        })
         batch_clause_ids = list(dict.fromkeys(item.clause.id for item in batch))
         clauses_context = _format_batch_clauses_context(batch)
         rendered_prompt = pm.render_prompt(
@@ -439,6 +477,11 @@ def extract_obligations(
                     missing_count += 1
 
         clauses_processed_ids.update(batch_clause_ids)
+        _EXTRACTION_PROGRESS[document_id].update({
+            "clauses_processed": len(clauses_processed_ids),
+            "obligations_extracted": total_extracted,
+            "failed_batches": len(batch_errors),
+        })
 
     total_batches = len(batches)
     failed_batches = len(batch_errors)
@@ -475,6 +518,15 @@ def extract_obligations(
         probable_count,
         unverified_count + missing_count,
     )
+
+    _EXTRACTION_PROGRESS[document_id].update({
+        "status": final_status.value,
+        "current_batch": total_batches,
+        "clauses_processed": len(clauses_processed_ids),
+        "obligations_extracted": total_extracted,
+        "failed_batches": failed_batches,
+        "message": err_summary or f"Completed: {total_extracted} obligation(s) extracted.",
+    })
 
     return ObligationExtractionSummary(
         document_id=document_id,

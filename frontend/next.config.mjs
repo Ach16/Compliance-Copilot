@@ -18,6 +18,9 @@ const backendUrl = normalizeBackendUrl(rawBackend);
 
 const nextConfig = {
   reactStrictMode: true,
+  experimental: {
+    proxyTimeout: 600000,
+  },
   async rewrites() {
     return [
       {

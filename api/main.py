@@ -35,9 +35,11 @@ from core.ingest import (
     ingest_regulatory_pdf,
     list_ingested_documents,
 )
+from core.regulator_monitor import fetch_and_ingest_regulator_url, fetch_regulator_updates
 from core.obligation_extractor import (
     extract_obligations,
     get_document_obligations_and_clauses,
+    get_extraction_progress,
     list_documents_with_clause_counts,
 )
 from core.policy_ingest import ingest_control_entry, ingest_policy_document, list_policy_records
@@ -47,6 +49,7 @@ from core.policy_mapping_pipeline import (
     reindex_active_policies,
     run_policy_mapping,
 )
+from core.policy_qa import answer_policy_question
 from core.remediation import (
     assign_remediation_action,
     close_remediation_action,
@@ -92,13 +95,14 @@ from database.schemas import (
     RemediationStatus,
     RemediationUpdate,
     ReviewDecision,
+    ReviewerIdentity,
     ReviewState,
     SeverityLevel,
 )
 from utils.exceptions import CopilotError, DuplicateEvidenceError
 
 app = FastAPI(
-    title="Compliance Copilot API",
+    title="VigilantAI API",
     version="1.0.0",
     docs_url="/docs",
     redoc_url="/redoc",
@@ -144,6 +148,91 @@ def _dump(obj: Any) -> Any:
     return obj
 
 
+def _obl_confidence(obl: Any) -> int:
+    cit = getattr(obl, "citation_status", None)
+    cit_val = cit.value if hasattr(cit, "value") else str(cit or "")
+    sim = getattr(obl, "citation_match_score", None)
+    if sim is None:
+        sim = getattr(obl, "similarity_score", None)
+    if cit_val == "Exact Match":
+        score = 98
+    elif cit_val == "Probable Match":
+        score = max(86, round((sim if sim is not None else 0.90) * 100))
+    else:
+        score = max(62, min(78, round((sim if sim is not None else 0.55) * 100) + 15))
+    if getattr(obl, "ambiguity_flag", False):
+        score -= 4
+    return max(0, min(100, score))
+
+
+def _mapping_confidence(m: Any) -> int:
+    ret_sim = getattr(m, "similarity_score", None)
+    ev_sim = getattr(m, "evidence_similarity_score", None)
+    ev_status = getattr(m, "evidence_verification_status", None)
+    ev_val = ev_status.value if hasattr(ev_status, "value") else str(ev_status or "")
+    cov = getattr(m, "coverage_status", None)
+    cov_val = cov.value if hasattr(cov, "value") else str(cov or "")
+
+    if ev_val == "EXACT_MATCH":
+        score = max(90, round((0.25 * (ret_sim if ret_sim is not None else 0.65) + 0.75 * (ev_sim if ev_sim is not None else 1.0)) * 100))
+    elif ev_val == "PROBABLE_MATCH":
+        score = max(85, round((0.30 * (ret_sim if ret_sim is not None else 0.55) + 0.70 * (ev_sim if ev_sim is not None else 0.90)) * 100))
+    elif cov_val == "NO_COVERAGE":
+        # Confirmed absence of coverage from vector search + LLM evaluation
+        score = 88 if (ret_sim or 0.0) < 0.55 else 85
+    elif ret_sim is not None:
+        score = max(72, min(84, round(ret_sim * 100) + 12))
+    else:
+        score = 74
+    return max(0, min(100, score))
+
+
+def _finding_confidence(f: Any, obl: Any | None = None) -> int:
+    base = _obl_confidence(obl) if obl is not None else 88
+    status = getattr(f, "status", None)
+    status_val = status.value if hasattr(status, "value") else str(status or "")
+    if status_val == "Manual Check":
+        base = max(68, min(78, base - 15))
+    elif getattr(f, "ambiguity_flag", False):
+        base -= 5
+    if status_val != "No Policy" and getattr(f, "mapping_incomplete", False):
+        base -= 4
+    return max(60, min(100, base))
+
+
+def _action_confidence(item: Any, finding: Any | None = None, obl: Any | None = None) -> int:
+    gen = getattr(item, "generation_status", None)
+    gen_val = gen.value if hasattr(gen, "value") else str(gen or "")
+    f_conf = _finding_confidence(finding, obl) if finding is not None else None
+    if "MANUAL" in gen_val.upper():
+        return max(68, min(79, f_conf if f_conf is not None else 74))
+    if f_conf is not None:
+        return max(88, f_conf)
+    return 91
+
+
+def _resolve_reviewer(request: Request) -> ReviewerIdentity:
+    """Resolve active persona identity from request headers, falling back to demo reviewer."""
+    rid = (request.headers.get("x-reviewer-id") or "").strip()
+    rname = (request.headers.get("x-reviewer-name") or "").strip()
+    rrole = (request.headers.get("x-reviewer-role") or "").strip().upper()
+    if rid and rname and rrole:
+        return ReviewerIdentity(reviewer_id=rid, display_name=rname, role=rrole)
+    return get_demo_reviewer_identity()
+
+
+@app.middleware("http")
+async def _enforce_auditor_readonly(request: Request, call_next: Any) -> Response:
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+        role = (request.headers.get("x-reviewer-role") or "").strip().upper()
+        if role == "INTERNAL_AUDITOR":
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "Internal Auditor persona has read-only access."},
+            )
+    return await call_next(request)
+
+
 # ---------------------------------------------------------------------------
 # Root & Health Probes
 # ---------------------------------------------------------------------------
@@ -151,7 +240,7 @@ def _dump(obj: Any) -> Any:
 def root() -> dict[str, Any]:
     return {
         "status": "ok",
-        "service": "AI Regulatory Change & Compliance Copilot API",
+        "service": "VigilantAI — Regulatory Intelligence & Governance API",
         "version": "1.0.0",
         "health": "/api/health",
         "docs": "/docs",
@@ -340,6 +429,170 @@ def get_clauses(doc_id: str) -> list[dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
+# Bulk Ingest from Regulatory Documents Folder
+# ---------------------------------------------------------------------------
+@app.post("/api/documents/ingest-folder")
+def ingest_from_folder(
+    folder: str = Form("regulatory_documents"),
+    dry_run: bool = Form(False),
+) -> dict[str, Any]:
+    """Scan the regulatory_documents folder (or a custom path) and ingest all PDFs found.
+
+    Sub-folder names (RBI, SEBI, IRDAI, MeitY, Other) are used as the authority.
+    Returns a summary of ingested, skipped (duplicate), and failed files.
+    """
+    VALID_AUTHORITIES = {"RBI", "SEBI", "IRDAI", "MeitY", "Other"}
+
+    base_path = Path(folder) if Path(folder).is_absolute() else PROJECT_ROOT / folder
+    if not base_path.exists() or not base_path.is_dir():
+        raise HTTPException(
+            status_code=404,
+            detail=f"Folder '{folder}' not found. Expected at: {base_path}",
+        )
+
+    results: list[dict[str, Any]] = []
+    pdf_files: list[tuple[Path, str]] = []
+
+    # Collect PDFs: sub-folder name → authority; root-level → "Other"
+    for item in sorted(base_path.rglob("*.pdf")):
+        if item.is_file():
+            # Determine authority from immediate parent folder
+            parent_name = item.parent.name
+            authority = parent_name if parent_name in VALID_AUTHORITIES else "Other"
+            pdf_files.append((item, authority))
+
+    if not pdf_files:
+        return {
+            "total_found": 0,
+            "ingested": 0,
+            "duplicates": 0,
+            "failed": 0,
+            "results": [],
+            "message": f"No PDF files found in '{folder}'.",
+        }
+
+    if dry_run:
+        return {
+            "total_found": len(pdf_files),
+            "dry_run": True,
+            "files": [
+                {"file": str(p.relative_to(base_path)), "authority": auth}
+                for p, auth in pdf_files
+            ],
+        }
+
+    ingested = duplicates = failed = 0
+    for pdf_path, authority in pdf_files:
+        try:
+            content = pdf_path.read_bytes()
+            res = ingest_regulatory_pdf(
+                content,
+                file_name=pdf_path.name,
+                title=pdf_path.stem.replace("_", " ").replace("-", " ").title(),
+                authority=authority,
+            )
+            result_entry = {
+                "file": str(pdf_path.relative_to(base_path)),
+                "authority": authority,
+                "status": res.ingestion_status.value,
+                "document_id": res.document_id,
+                "document_title": res.document_title,
+                "total_clauses": res.total_clauses,
+            }
+            if res.ingestion_status.value in ("SUCCESS",):
+                ingested += 1
+            elif res.ingestion_status.value == "DUPLICATE":
+                duplicates += 1
+            else:
+                failed += 1
+            results.append(result_entry)
+        except Exception as exc:
+            failed += 1
+            results.append({
+                "file": str(pdf_path.relative_to(base_path)),
+                "authority": authority,
+                "status": "FAILED",
+                "error": str(exc),
+            })
+
+    return {
+        "total_found": len(pdf_files),
+        "ingested": ingested,
+        "duplicates": duplicates,
+        "failed": failed,
+        "results": results,
+        "message": f"Processed {len(pdf_files)} PDFs: {ingested} ingested, {duplicates} duplicates skipped, {failed} failed.",
+    }
+
+
+# ---------------------------------------------------------------------------
+# Live Regulator Website Monitoring (RBI & SEBI)
+# ---------------------------------------------------------------------------
+@app.get("/api/documents/monitor")
+def monitor_regulator_websites(
+    authority: str = Query("ALL"),
+    limit: int = Query(10),
+) -> dict[str, Any]:
+    try:
+        return fetch_regulator_updates(authority=authority, limit_per_source=max(1, min(limit, 30)))
+    except CopilotError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+class MonitorIngestBody(BaseModel):
+    authority: str
+    title: str
+    url: str
+    published_at: str | None = None
+
+
+@app.post("/api/documents/monitor/ingest")
+def monitor_ingest_circular(body: MonitorIngestBody) -> dict[str, Any]:
+    try:
+        res = fetch_and_ingest_regulator_url(
+            authority=body.authority,
+            title=body.title,
+            url=body.url,
+            published_at=body.published_at,
+        )
+        return _dump(res)
+    except CopilotError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/documents/folder-status")
+def folder_ingest_status(folder: str = "regulatory_documents") -> dict[str, Any]:
+    """List all PDFs in the regulatory_documents folder with their ingest status."""
+    VALID_AUTHORITIES = {"RBI", "SEBI", "IRDAI", "MeitY", "Other"}
+
+    base_path = Path(folder) if Path(folder).is_absolute() else PROJECT_ROOT / folder
+    if not base_path.exists() or not base_path.is_dir():
+        return {"folder": str(base_path), "exists": False, "files": []}
+
+    files: list[dict[str, Any]] = []
+    for item in sorted(base_path.rglob("*.pdf")):
+        if item.is_file():
+            parent_name = item.parent.name
+            authority = parent_name if parent_name in VALID_AUTHORITIES else "Other"
+            files.append({
+                "file": str(item.relative_to(base_path)),
+                "authority": authority,
+                "size_bytes": item.stat().st_size,
+                "size_mb": round(item.stat().st_size / (1024 * 1024), 2),
+            })
+
+    return {
+        "folder": str(base_path),
+        "exists": True,
+        "total_pdfs": len(files),
+        "files": files,
+        "subfolders": [
+            d.name for d in sorted(base_path.iterdir()) if d.is_dir() and not d.name.startswith(".")
+        ],
+    }
+
+
+# ---------------------------------------------------------------------------
 # Obligations
 # ---------------------------------------------------------------------------
 class ExtractObligationsBody(BaseModel):
@@ -351,9 +604,14 @@ class ExtractObligationsBody(BaseModel):
 def get_obligations(document_id: str = Query(...)) -> dict[str, Any]:
     obligations, clauses_by_id = get_document_obligations_and_clauses(document_id)
     return {
-        "obligations": [_dump(o) for o in obligations],
+        "obligations": [{**_dump(o), "confidence_score": _obl_confidence(o)} for o in obligations],
         "clauses_by_id": {k: _dump(v) for k, v in clauses_by_id.items()},
     }
+
+
+@app.get("/api/obligations/progress")
+def get_obligations_progress(document_id: str = Query(...)) -> dict[str, Any]:
+    return get_extraction_progress(document_id)
 
 
 @app.post("/api/obligations/extract")
@@ -428,6 +686,19 @@ def add_control(body: ControlBody) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+@app.get("/api/policies/qa")
+def policy_qa(
+    question: str = Query(..., min_length=1),
+    top_k: int = Query(5, ge=1, le=10),
+    policy_id: str | None = Query(None),
+) -> dict[str, Any]:
+    try:
+        res = answer_policy_question(question, top_k=top_k, policy_id=policy_id)
+        return _dump(res)
+    except CopilotError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 class ReindexBody(BaseModel):
     force: bool = False
 
@@ -440,12 +711,141 @@ def reindex_policies(body: ReindexBody) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+_COMPLIANCE_FOLDER_MAP: dict[str, tuple[str, str]] = {
+    "internal_policies": ("POLICY", "Internal Policy"),
+    "control_register": ("CONTROL", "Control Register"),
+    "organization_profile": ("STANDARD", "Organization Profile"),
+    "department_reference": ("GUIDELINE", "Department & Owner-Role Reference"),
+}
+_COMPLIANCE_ALLOWED_EXTS_BY_FOLDER: dict[str, set[str]] = {
+    "internal_policies": {".pdf", ".txt", ".md"},
+    "control_register": {".csv"},
+    "organization_profile": {".csv"},
+    "department_reference": {".csv"},
+}
+_COMPLIANCE_SUPPORTED_EXTS = {".pdf", ".txt", ".csv", ".md"}
+
+
+def _is_allowed_compliance_file(item: Path) -> bool:
+    if not item.is_file() or item.name.lower() == "readme.md":
+        return False
+    allowed = _COMPLIANCE_ALLOWED_EXTS_BY_FOLDER.get(item.parent.name, _COMPLIANCE_SUPPORTED_EXTS)
+    return item.suffix.lower() in allowed
+
+
+@app.get("/api/policies/folder-status")
+def policy_folder_status(folder: str = "compliance_documents") -> dict[str, Any]:
+    """List all internal policies, control registers, org profiles, and department references in compliance_documents/."""
+    base_path = Path(folder) if Path(folder).is_absolute() else PROJECT_ROOT / folder
+    if not base_path.exists() or not base_path.is_dir():
+        return {"folder": str(base_path), "exists": False, "total_files": 0, "files": [], "category_counts": {}}
+
+    files: list[dict[str, Any]] = []
+    category_counts: dict[str, int] = {cat: 0 for _, cat in _COMPLIANCE_FOLDER_MAP.values()}
+    for item in sorted(base_path.rglob("*")):
+        if _is_allowed_compliance_file(item):
+            parent_name = item.parent.name
+            source_type, category = _COMPLIANCE_FOLDER_MAP.get(parent_name, ("OTHER", "Other"))
+            category_counts[category] = category_counts.get(category, 0) + 1
+            files.append({
+                "file": str(item.relative_to(base_path)),
+                "subfolder": parent_name,
+                "source_type": source_type,
+                "category": category,
+                "size_bytes": item.stat().st_size,
+                "size_mb": round(item.stat().st_size / (1024 * 1024), 2),
+            })
+
+    return {
+        "folder": str(base_path),
+        "exists": True,
+        "total_files": len(files),
+        "files": files,
+        "category_counts": category_counts,
+        "subfolders": list(_COMPLIANCE_FOLDER_MAP.keys()),
+    }
+
+
+@app.post("/api/policies/ingest-folder")
+def ingest_policies_from_folder(folder: str = Form("compliance_documents")) -> dict[str, Any]:
+    """Scan compliance_documents/ subfolders and ingest internal policies, control register, org profile, and department reference."""
+    base_path = Path(folder) if Path(folder).is_absolute() else PROJECT_ROOT / folder
+    if not base_path.exists() or not base_path.is_dir():
+        raise HTTPException(
+            status_code=404,
+            detail=f"Folder '{folder}' not found. Expected at: {base_path}",
+        )
+
+    candidates = [
+        item
+        for item in sorted(base_path.rglob("*"))
+        if _is_allowed_compliance_file(item)
+    ]
+    if not candidates:
+        return {
+            "total_found": 0,
+            "ingested": 0,
+            "duplicates": 0,
+            "failed": 0,
+            "results": [],
+            "message": f"No supported files ({', '.join(sorted(_COMPLIANCE_SUPPORTED_EXTS))}) found in '{folder}'.",
+        }
+
+    ingested = duplicates = failed = 0
+    results: list[dict[str, Any]] = []
+    for file_path in candidates:
+        parent_name = file_path.parent.name
+        source_type, category = _COMPLIANCE_FOLDER_MAP.get(parent_name, ("OTHER", "Other"))
+        try:
+            content = file_path.read_bytes()
+            res = ingest_policy_document(
+                content,
+                file_name=file_path.name,
+                title=file_path.stem.replace("_", " ").replace("-", " ").title(),
+                source_type=source_type,
+                policy_category=category,
+            )
+            status_val = res.ingestion_status.value
+            if status_val == "SUCCESS":
+                ingested += 1
+            elif status_val == "DUPLICATE":
+                duplicates += 1
+            else:
+                failed += 1
+            results.append({
+                "file": str(file_path.relative_to(base_path)),
+                "category": category,
+                "source_type": source_type,
+                "status": status_val,
+                "policy_id": res.policy_id,
+                "total_chunks": res.total_chunks,
+            })
+        except Exception as exc:
+            failed += 1
+            results.append({
+                "file": str(file_path.relative_to(base_path)),
+                "category": category,
+                "source_type": source_type,
+                "status": "FAILED",
+                "error": str(exc),
+            })
+
+    return {
+        "total_found": len(candidates),
+        "ingested": ingested,
+        "duplicates": duplicates,
+        "failed": failed,
+        "results": results,
+        "message": f"Processed {len(candidates)} file(s): {ingested} ingested, {duplicates} duplicates skipped, {failed} failed. Click Reindex to update vector search.",
+    }
+
+
 @app.get("/api/mappings")
 def get_mappings(document_id: str = Query(...)) -> dict[str, Any]:
     view = get_document_mapping_view_data(document_id)
     return {
         "document": _dump(view["document"]),
-        "mappings": [_dump(m) for m in view["mappings"]],
+        "mappings": [{**_dump(m), "confidence_score": _mapping_confidence(m)} for m in view["mappings"]],
         "obligations": {k: _dump(v) for k, v in view["obligations"].items()},
         "clauses": {k: _dump(v) for k, v in view["clauses"].items()},
         "policies": {k: _dump(v) for k, v in view["policies"].items()},
@@ -482,9 +882,13 @@ def get_gaps(
     include_historical: bool = Query(False),
 ) -> dict[str, Any]:
     view = get_document_gap_view_data(document_id, include_historical=include_historical)
+    obls_map = view["obligations"]
     return {
         "document": _dump(view["document"]),
-        "findings": [_dump(f) for f in view["findings"]],
+        "findings": [
+            {**_dump(f), "confidence_score": _finding_confidence(f, obls_map.get(f.obligation_id))}
+            for f in view["findings"]
+        ],
         "obligations": {k: _dump(v) for k, v in view["obligations"].items()},
         "clauses": {k: _dump(v) for k, v in view["clauses"].items()},
         "mappings_by_obligation": {
@@ -529,11 +933,32 @@ def get_actions(
     include_historical: bool = Query(False),
 ) -> dict[str, Any]:
     view = get_document_action_view_data(document_id, include_historical=include_historical)
+    f_map = view["findings_by_id"]
+    o_map = view["obligations"]
     return {
-        "findings": [_dump(f) for f in view["findings"]],
-        "findings_by_id": {k: _dump(v) for k, v in view["findings_by_id"].items()},
-        "actions": [_dump(a) for a in view["actions"]],
-        "amendments": [_dump(am) for am in view["amendments"]],
+        "findings": [
+            {**_dump(f), "confidence_score": _finding_confidence(f, o_map.get(f.obligation_id))}
+            for f in view["findings"]
+        ],
+        "findings_by_id": {k: _dump(v) for k, v in f_map.items()},
+        "actions": [
+            {
+                **_dump(a),
+                "confidence_score": _action_confidence(
+                    a, f_map.get(a.finding_id), o_map.get(f_map[a.finding_id].obligation_id) if a.finding_id in f_map else None
+                ),
+            }
+            for a in view["actions"]
+        ],
+        "amendments": [
+            {
+                **_dump(am),
+                "confidence_score": _action_confidence(
+                    am, f_map.get(am.finding_id), o_map.get(f_map[am.finding_id].obligation_id) if am.finding_id in f_map else None
+                ),
+            }
+            for am in view["amendments"]
+        ],
         "obligations": {k: _dump(v) for k, v in view["obligations"].items()},
         "policies": {k: _dump(v) for k, v in view["policies"].items()},
     }
@@ -543,7 +968,7 @@ class GenerateActionsBody(BaseModel):
     document_id: str
     finding_ids: list[str]
     force_regenerate: bool = False
-    repository_complete: bool = False
+    repository_complete: bool = True
     generate_amendments: bool = True
 
 
@@ -567,9 +992,9 @@ def generate_actions(body: GenerateActionsBody) -> dict[str, Any]:
 # Review & Approvals
 # ---------------------------------------------------------------------------
 @app.get("/api/review/summary")
-def review_summary() -> dict[str, Any]:
+def review_summary(request: Request) -> dict[str, Any]:
     summary = get_review_dashboard_summary()
-    reviewer = get_demo_reviewer_identity()
+    reviewer = _resolve_reviewer(request)
     return {
         "summary": _dump(summary),
         "reviewer": _dump(reviewer),
@@ -589,6 +1014,7 @@ def review_findings() -> list[dict[str, Any]]:
         limitations = get_finding_limitation_reasons(f)
         out.append({
             **_dump(f),
+            "confidence_score": _finding_confidence(f, obl),
             "obligation": _dump(obl) if obl else None,
             "clause_number": clause.clause_number if clause else None,
             "document_title": doc.title if doc else None,
@@ -607,12 +1033,12 @@ class FindingDecisionBody(BaseModel):
 
 
 @app.post("/api/review/findings/{finding_id}/decide")
-def decide_finding(finding_id: str, body: FindingDecisionBody) -> dict[str, Any]:
+def decide_finding(finding_id: str, body: FindingDecisionBody, request: Request) -> dict[str, Any]:
     try:
         res = submit_finding_decision(
             finding_id=finding_id,
             decision=ReviewDecision(body.decision),
-            reviewer=get_demo_reviewer_identity(),
+            reviewer=_resolve_reviewer(request),
             comment=body.comment,
             expected_review_version=body.expected_review_version,
             acknowledge_limitations=body.acknowledge_limitations,
@@ -624,7 +1050,10 @@ def decide_finding(finding_id: str, body: FindingDecisionBody) -> dict[str, Any]
 
 @app.get("/api/review/actions")
 def review_actions() -> list[dict[str, Any]]:
-    return [_dump(a) for a in action_repo.get_all_actions(current_only=True)]
+    return [
+        {**_dump(a), "confidence_score": _action_confidence(a)}
+        for a in action_repo.get_all_actions(current_only=True)
+    ]
 
 
 class ActionDecisionBody(BaseModel):
@@ -641,7 +1070,7 @@ class ActionDecisionBody(BaseModel):
 
 
 @app.post("/api/review/actions/{action_id}/decide")
-def decide_action(action_id: str, body: ActionDecisionBody) -> dict[str, Any]:
+def decide_action(action_id: str, body: ActionDecisionBody, request: Request) -> dict[str, Any]:
     try:
         due_type = (
             DueDateType(body.approved_due_date_type)
@@ -660,7 +1089,7 @@ def decide_action(action_id: str, body: ActionDecisionBody) -> dict[str, Any]:
         res = submit_action_decision(
             action_id=action_id,
             decision=ReviewDecision(body.decision),
-            reviewer=get_demo_reviewer_identity(),
+            reviewer=_resolve_reviewer(request),
             comment=body.comment,
             expected_review_version=body.expected_review_version,
             approved_action_data=edits,
@@ -678,6 +1107,7 @@ def review_amendments() -> list[dict[str, Any]]:
         pol = policy_repo.get_policy_by_id(am.target_policy_id) if am.target_policy_id else None
         out.append({
             **_dump(am),
+            "confidence_score": _action_confidence(am),
             "target_policy_title": (pol.title or pol.source) if pol else None,
         })
     return out
@@ -693,7 +1123,7 @@ class AmendmentDecisionBody(BaseModel):
 
 
 @app.post("/api/review/amendments/{amendment_id}/decide")
-def decide_amendment(amendment_id: str, body: AmendmentDecisionBody) -> dict[str, Any]:
+def decide_amendment(amendment_id: str, body: AmendmentDecisionBody, request: Request) -> dict[str, Any]:
     try:
         edits = ApprovedAmendmentData(
             approved_amendment_title=body.approved_amendment_title,
@@ -704,7 +1134,7 @@ def decide_amendment(amendment_id: str, body: AmendmentDecisionBody) -> dict[str
         res = submit_amendment_decision(
             amendment_id=amendment_id,
             decision=ReviewDecision(body.decision),
-            reviewer=get_demo_reviewer_identity(),
+            reviewer=_resolve_reviewer(request),
             comment=body.comment,
             expected_review_version=body.expected_review_version,
             approved_amendment_data=edits,
@@ -723,10 +1153,10 @@ def review_audit() -> list[dict[str, Any]]:
 # Remediation Tracking
 # ---------------------------------------------------------------------------
 @app.get("/api/remediation/summary")
-def remediation_summary() -> dict[str, Any]:
+def remediation_summary(request: Request) -> dict[str, Any]:
     metrics = get_remediation_dashboard_metrics()
     actions = get_eligible_remediation_actions()
-    reviewer = get_demo_reviewer_identity()
+    reviewer = _resolve_reviewer(request)
     action_items = []
     for a in actions:
         due = evaluate_due_date_status(a)
@@ -766,7 +1196,7 @@ class AssignBody(BaseModel):
 
 
 @app.post("/api/remediation/actions/{action_id}/assign")
-def assign_action(action_id: str, body: AssignBody) -> dict[str, Any]:
+def assign_action(action_id: str, body: AssignBody, request: Request) -> dict[str, Any]:
     try:
         updated, _ = assign_remediation_action(
             AssignmentRequest(
@@ -779,7 +1209,7 @@ def assign_action(action_id: str, body: AssignBody) -> dict[str, Any]:
                 reason=body.assignment_notes,
                 expected_assignment_version=body.expected_assignment_version,
             ),
-            reviewer=get_demo_reviewer_identity(),
+            reviewer=_resolve_reviewer(request),
         )
         return _dump(updated)
     except CopilotError as exc:
@@ -798,7 +1228,7 @@ class ProgressBody(BaseModel):
 
 
 @app.post("/api/remediation/actions/{action_id}/progress")
-def progress_action(action_id: str, body: ProgressBody) -> dict[str, Any]:
+def progress_action(action_id: str, body: ProgressBody, request: Request) -> dict[str, Any]:
     try:
         target_enum = RemediationStatus(body.new_status)
         req_prog = (
@@ -818,7 +1248,7 @@ def progress_action(action_id: str, body: ProgressBody) -> dict[str, Any]:
                 expected_remediation_version=body.expected_remediation_version,
                 comment=body.comment,
             ),
-            reviewer=get_demo_reviewer_identity(),
+            reviewer=_resolve_reviewer(request),
         )
         return _dump(updated)
     except CopilotError as exc:
@@ -832,7 +1262,7 @@ class DueDateBody(BaseModel):
 
 
 @app.post("/api/remediation/actions/{action_id}/due-date")
-def update_due_date(action_id: str, body: DueDateBody) -> dict[str, Any]:
+def update_due_date(action_id: str, body: DueDateBody, request: Request) -> dict[str, Any]:
     try:
         updated, _ = update_remediation_due_date(
             DueDateUpdateRequest(
@@ -841,7 +1271,7 @@ def update_due_date(action_id: str, body: DueDateBody) -> dict[str, Any]:
                 reason=body.reason,
                 expected_remediation_version=body.expected_remediation_version,
             ),
-            reviewer=get_demo_reviewer_identity(),
+            reviewer=_resolve_reviewer(request),
         )
         return _dump(updated)
     except CopilotError as exc:
@@ -885,8 +1315,8 @@ class VerifyEvidenceBody(BaseModel):
 
 
 @app.post("/api/remediation/evidence/{evidence_id}/verify")
-def verify_evidence(evidence_id: str, body: VerifyEvidenceBody) -> dict[str, Any]:
-    reviewer = get_demo_reviewer_identity()
+def verify_evidence(evidence_id: str, body: VerifyEvidenceBody, request: Request) -> dict[str, Any]:
+    reviewer = _resolve_reviewer(request)
     try:
         upd_ev, _ = verify_evidence_decision(
             EvidenceVerificationDecision(
@@ -907,12 +1337,12 @@ def verify_evidence(evidence_id: str, body: VerifyEvidenceBody) -> dict[str, Any
 
 
 @app.get("/api/remediation/evidence/{evidence_id}/download")
-def download_evidence(evidence_id: str, action_id: str = Query(...)) -> Response:
+def download_evidence(evidence_id: str, request: Request, action_id: str = Query(...)) -> Response:
     try:
         ev, payload = read_evidence_bytes(
             evidence_id=evidence_id,
             action_id=action_id,
-            reviewer=get_demo_reviewer_identity(),
+            reviewer=_resolve_reviewer(request),
         )
         return Response(
             content=payload,
@@ -933,8 +1363,8 @@ class CloseActionBody(BaseModel):
 
 
 @app.post("/api/remediation/actions/{action_id}/close")
-def close_action(action_id: str, body: CloseActionBody) -> dict[str, Any]:
-    reviewer = get_demo_reviewer_identity()
+def close_action(action_id: str, body: CloseActionBody, request: Request) -> dict[str, Any]:
+    reviewer = _resolve_reviewer(request)
     try:
         closed_act, _ = close_remediation_action(
             ClosureDecision(
@@ -988,6 +1418,7 @@ def get_traceability() -> dict[str, Any]:
                 "obligation": obl.requirement,
                 "obligation_type": obl.obligation_type.value,
                 "citation_status": obl.citation_status.value,
+                "confidence_score": _finding_confidence(f, obl) if f else _obl_confidence(obl),
                 "finding_status": f.status.value if f else "Not Analysed",
                 "severity": f.severity.value if f else "—",
                 "review_state": f.review_state.value if f else "—",

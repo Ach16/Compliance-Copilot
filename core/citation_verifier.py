@@ -7,7 +7,7 @@ import unicodedata
 from pathlib import Path
 
 from pydantic import BaseModel, Field
-from rapidfuzz import fuzz
+from utils.fuzzy_compat import fuzz
 
 from config.settings import get_settings
 from core.extract import extract_pdf_pages

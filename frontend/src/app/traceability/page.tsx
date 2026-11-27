@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { History } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
-import { EmptyState, GlassCard, StatusBadge } from '@/components/ui';
+import { ConfidenceBadge, EmptyState, ExportButtons, GlassCard, StatusBadge } from '@/components/ui';
 import { apiGet } from '@/lib/api';
 
 export default function TraceabilityPage() {
@@ -45,13 +45,16 @@ export default function TraceabilityPage() {
       <GlassCard
         title="Obligation Traceability Matrix"
         action={
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter by document or obligation..."
-            className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white w-64"
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Filter by document or obligation..."
+              className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white w-64"
+            />
+            <ExportButtons rows={matrix} filenameBase="traceability_matrix_export" />
+          </div>
         }
         className="mb-6"
       >
@@ -67,6 +70,7 @@ export default function TraceabilityPage() {
                   <th className="py-3 pr-4">Clause</th>
                   <th className="py-3 pr-4">Obligation</th>
                   <th className="py-3 pr-4">Citation</th>
+                  <th className="py-3 pr-4">Confidence</th>
                   <th className="py-3 pr-4">Finding</th>
                   <th className="py-3 pr-4">Severity</th>
                   <th className="py-3 pr-4">Actions</th>
@@ -76,10 +80,11 @@ export default function TraceabilityPage() {
                 {matrix.map((row: any, i: number) => (
                   <tr key={i} className="hover:bg-slate-800/50">
                     <td className="py-3 pr-4 text-slate-300">{row.regulator}</td>
-                    <td className="py-3 pr-4 text-white max-w-[180px] truncate">{row.document}</td>
-                    <td className="py-3 pr-4 text-slate-400">{row.clause}</td>
-                    <td className="py-3 pr-4 text-slate-200 max-w-xs truncate">{row.obligation}</td>
+                    <td className="py-3 pr-4 text-white min-w-[140px] max-w-[220px] whitespace-normal break-words align-top">{row.document}</td>
+                    <td className="py-3 pr-4 text-slate-400 align-top">{row.clause}</td>
+                    <td className="py-3 pr-4 text-slate-200 min-w-[260px] max-w-xl whitespace-normal break-words leading-relaxed align-top">{row.obligation}</td>
                     <td className="py-3 pr-4"><StatusBadge value={row.citation_status} /></td>
+                    <td className="py-3 pr-4"><ConfidenceBadge score={row.confidence_score} /></td>
                     <td className="py-3 pr-4"><StatusBadge value={row.finding_status} /></td>
                     <td className="py-3 pr-4"><StatusBadge value={row.severity === '—' ? null : row.severity} /></td>
                     <td className="py-3 pr-4 text-slate-300">{row.action_count}</td>

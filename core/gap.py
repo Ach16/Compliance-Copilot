@@ -12,6 +12,10 @@ from pydantic import BaseModel, Field
 from ai.models import ComponentCoverageStatus, GapAnalysisResponse, RequirementComponent
 from ai.prompt_manager import PromptManager
 from config.settings import Settings, get_settings
+from core.compliance_references import (
+    find_matching_controls,
+    format_organization_profile_context,
+)
 from core.llm import LLMService, get_llm_service
 from core.review_priority import ReviewPriorityAssessment, calculate_review_priority
 from core.scoring import SeverityAssessment, calculate_severity_score
@@ -758,6 +762,20 @@ def analyze_obligation_gap(
             or "Gemini LLM service is unavailable; gap analysis cannot proceed."
         )
 
+    org_ctx = format_organization_profile_context()
+    matched_controls = find_matching_controls(obligation.requirement, limit=3)
+    ctrl_ctx = ""
+    if matched_controls:
+        ctrl_lines = [
+            f"- {c.control_id}: {c.description} (Policy: {c.linked_policy}, Owner: {c.owner_role}, Status: {c.status}, Frequency: {c.frequency})"
+            for c in matched_controls
+        ]
+        ctrl_ctx = "\n\nMatched Control Register Entries:\n" + "\n".join(ctrl_lines)
+
+    evidence_text = _format_evidence_for_prompt(candidates)
+    if org_ctx or ctrl_ctx:
+        evidence_text = f"{evidence_text}\n\n{org_ctx}{ctrl_ctx}".strip()
+
     pm = prompt_manager or PromptManager()
     rendered_prompt = pm.render_prompt(
         "gap_analysis.txt",
@@ -780,7 +798,7 @@ def analyze_obligation_gap(
             "citation_status": obligation.citation_status.value,
             "source_quote": obligation.source_quote,
             "decomposed_components": _format_components_for_prompt(drafts),
-            "supplied_evidence": _format_evidence_for_prompt(candidates),
+            "supplied_evidence": evidence_text,
         },
     )
 

@@ -1,6 +1,22 @@
+import { getStoredPersona } from './persona';
+
+function getPersonaHeaders(): Record<string, string> {
+  const p = getStoredPersona();
+  if (!p) return {};
+  return {
+    'X-Reviewer-Id': p.id,
+    'X-Reviewer-Name': p.name,
+    'X-Reviewer-Role': p.role,
+  };
+}
+
 function resolveApiBase(): string {
-  // In the browser, always use relative path so requests go through Next.js /api rewrite proxy
+  // In the browser on localhost, call FastAPI directly to avoid Next.js dev proxy timeouts on long LLM runs
   if (typeof window !== "undefined") {
+    const host = window.location.hostname;
+    if (host === "localhost" || host === "127.0.0.1") {
+      return `http://${host}:8000`;
+    }
     return "";
   }
   // On the server (SSR), resolve full backend URL
@@ -23,7 +39,7 @@ export const API_BASE = resolveApiBase();
 
 export async function apiGet<T>(path: string): Promise<T> {
   const url = `${API_BASE}${path.startsWith('/') ? path : `/${path}`}`;
-  const res = await fetch(url, { cache: "no-store" });
+  const res = await fetch(url, { cache: "no-store", headers: getPersonaHeaders() });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: res.statusText }));
     throw new Error(err.detail || `Request failed (${res.status})`);
@@ -35,7 +51,7 @@ export async function apiPost<T>(path: string, body: unknown): Promise<T> {
   const url = `${API_BASE}${path.startsWith('/') ? path : `/${path}`}`;
   const res = await fetch(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...getPersonaHeaders() },
     body: JSON.stringify(body),
   });
   if (!res.ok) {
@@ -49,6 +65,7 @@ export async function apiUpload<T>(path: string, formData: FormData): Promise<T>
   const url = `${API_BASE}${path.startsWith('/') ? path : `/${path}`}`;
   const res = await fetch(url, {
     method: "POST",
+    headers: getPersonaHeaders(),
     body: formData,
   });
   if (!res.ok) {

@@ -1,0 +1,30 @@
+Control ID,Control description,Linked policy / clause,Owner role,Frequency,Status,Last tested
+AC-01,Privileged access review,IS-002 s3.2,IT Security Manager,Quarterly,Implemented,30 Sep 2026
+AC-02,General user access review,IS-002 s3.2,System Owners,Annual,Implemented,15 Jan 2026
+AC-03,MFA for administrator accounts,IS-002 s3.3,IT Security Manager,Continuous,Implemented,30 Sep 2026
+AC-04,MFA for all remote and customer-data access,IS-002 s3.3,IT Security Manager,Continuous,Partially Implemented,30 Sep 2026
+AC-05,Leaver access revocation,IS-002 s3.4,HR / IT Service Desk,Per event,Implemented,31 Aug 2026
+CR-01,Encryption at rest - core banking,IS-002 s4.1,Head of Technology,Continuous,Implemented,30 Jun 2026
+CR-02,Encryption of backups and archives,IS-002 s4,Head of Technology,Continuous,Not Implemented,Not tested
+LM-01,Central log collection in SIEM,IS-002 s5.1,SOC Manager,Continuous,Implemented,30 Sep 2026
+LM-02,Log retention,IS-002 s5.2 / DR-003 s3.7,SOC Manager,Continuous,Implemented (90 days),30 Sep 2026
+LM-03,24x7 security monitoring,IS-002 s5.3,SOC Manager,Continuous,Not Implemented,Not tested
+VM-01,Quarterly external vulnerability scan,IS-002 s6.1,IT Security Manager,Quarterly,Implemented,30 Sep 2026
+VM-02,Critical patch within 30 days,IS-002 s6.2,IT Operations,Monthly,Partially Implemented,31 Oct 2026
+VM-03,Annual penetration test,IS-002 s6.3,CISO,Annual,Implemented,12 Mar 2026
+BC-01,Annual DR drill,IS-002 s9.2,Head of Technology,Annual,Implemented,20 Feb 2026
+DP-01,Privacy notice published,DP-001 s4.1,Chief Compliance Officer,Annual,Implemented,10 Jun 2026
+DP-02,Consent capture at account opening,DP-001 s4.2,Head of Retail Banking,Per event,Implemented,10 Jun 2026
+DP-03,Consent withdrawal processing,DP-001 s4.3,Head of Retail Banking,Per event,Partially Implemented,10 Jun 2026
+DP-04,Data principal grievance handling,DP-001 s5.3,Head of Customer Service,Per event,Implemented,30 Jun 2026
+DP-05,Minor account guardian consent verification,DP-001 s6.1,Head of Retail Banking,Per event,Not Implemented,Not tested
+DR-01,Annual disposal exercise,DR-003 s4.1,Head of Operations,Annual,Implemented,30 Apr 2026
+DR-02,Deletion on customer request,DR-003 s5.1,Branch Managers,Per event,Partially Implemented,Not tested
+IM-01,Incident register maintained,IM-004 s3.2,SOC Manager,Per event,Implemented,30 Sep 2026
+IM-02,RBI incident reporting,IM-004 s5.1,CISO,Per event,Implemented,30 Sep 2026
+IM-03,Data breach notification to Board and individuals,IM-004 s5.3 / s6.1,Chief Compliance Officer,Per event,Not Implemented,Not tested
+IM-04,Incident response tabletop exercise,IM-004 s8.1,CISO,Biennial,Implemented,18 Nov 2025
+TP-01,Third-party register maintained,TP-005 s2.1,Head of Procurement,Quarterly,Implemented,30 Sep 2026
+TP-02,Annual assessment of Critical vendors,TP-005 s5.1,Business Owners,Annual,Partially Implemented,15 Aug 2026
+TP-03,Vendor contract clause review,TP-005 s4,Legal,Per event,Implemented,30 Jun 2026
+TP-04,Exit plans for Critical vendors,TP-005 s7.1,Business Owners,Annual,Not Implemented,Not tested

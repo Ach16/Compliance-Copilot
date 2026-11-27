@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { ListChecks, Play } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
-import { EmptyState, GlassCard, StatusBadge } from '@/components/ui';
+import { ConfidenceBadge, EmptyState, ExportButtons, GlassCard, StatusBadge } from '@/components/ui';
 import { apiGet, apiPost } from '@/lib/api';
 
 interface DocItem {
@@ -38,6 +38,16 @@ export default function ObligationsPage() {
   const [selectedId, setSelectedId] = useState('');
   const [typeFilter, setTypeFilter] = useState('ALL');
   const [running, setRunning] = useState(false);
+  const [progress, setProgress] = useState<{
+    status: string;
+    current_batch: number;
+    total_batches: number;
+    clauses_processed: number;
+    total_clauses: number;
+    obligations_extracted: number;
+    failed_batches: number;
+    message: string;
+  } | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
@@ -62,16 +72,48 @@ export default function ObligationsPage() {
     loadObligations(selectedDocId).catch((e) => setErr(e.message));
   }, [selectedDocId]);
 
+  useEffect(() => {
+    if (!running || !selectedDocId) return;
+    const timer = setInterval(async () => {
+      try {
+        const p = await apiGet<any>(`/api/obligations/progress?document_id=${selectedDocId}`);
+        setProgress(p);
+        if (p.obligations_extracted > 0) {
+          loadObligations(selectedDocId).catch(() => {});
+        }
+      } catch {
+        // Ignore transient poll errors
+      }
+    }, 1500);
+    return () => clearInterval(timer);
+  }, [running, selectedDocId]);
+
   const handleExtract = async () => {
     setRunning(true);
     setErr(null);
     setMsg(null);
+    setProgress({
+      status: 'RUNNING',
+      current_batch: 0,
+      total_batches: 0,
+      clauses_processed: 0,
+      total_clauses: 0,
+      obligations_extracted: 0,
+      failed_batches: 0,
+      message: 'Starting obligation analysis...',
+    });
     try {
       const res = await apiPost<any>('/api/obligations/extract', {
         document_id: selectedDocId,
         force_reprocess: false,
       });
-      setMsg(`Extracted ${res.obligations_extracted} obligation(s) across ${res.clauses_processed} clause(s).`);
+      if (res.status === 'FAILED') {
+        setErr(`Obligation analysis failed: ${res.batch_errors?.[0]?.error || 'All batches failed.'}`);
+      } else if (res.status === 'PARTIALLY_COMPLETED') {
+        setMsg(`Partially completed: ${res.obligations_extracted} obligation(s) extracted across ${res.clauses_processed} clause(s) (${res.failed_batches} batch(es) failed).`);
+      } else {
+        setMsg(`Extracted ${res.obligations_extracted} obligation(s) across ${res.clauses_processed} clause(s).`);
+      }
       await loadObligations(selectedDocId);
     } catch (e: any) {
       setErr(e.message);
@@ -115,23 +157,53 @@ export default function ObligationsPage() {
         </button>
       </div>
 
+      {running && progress && (
+        <div className="mb-4 p-4 rounded-xl bg-cyan-500/10 border border-cyan-500/20 text-cyan-200 text-sm space-y-2">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-semibold text-cyan-300">
+              {progress.message || 'Analyzing document clauses...'}
+            </span>
+            <span className="text-slate-300">
+              {progress.total_batches > 0
+                ? `Batch ${progress.current_batch}/${progress.total_batches} · ${progress.clauses_processed}/${progress.total_clauses} clauses · ${progress.obligations_extracted} obligations`
+                : 'Initializing...'}
+            </span>
+          </div>
+          <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+            <div
+              className="h-full bg-gradient-to-r from-emerald-400 to-cyan-400 transition-all duration-500"
+              style={{
+                width: `${
+                  progress.total_batches > 0
+                    ? Math.max(5, Math.round((progress.current_batch / progress.total_batches) * 100))
+                    : 10
+                }%`,
+              }}
+            />
+          </div>
+        </div>
+      )}
+
       {msg && <div className="mb-4 p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-sm">{msg}</div>}
       {err && <div className="mb-4 p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-300 text-sm">{err}</div>}
 
       <GlassCard
         title={`Extracted Obligations (${filtered.length})`}
         action={
-          <select
-            value={typeFilter}
-            onChange={(e) => setTypeFilter(e.target.value)}
-            className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white"
-          >
-            <option value="ALL">All Types</option>
-            <option value="MANDATORY">Mandatory</option>
-            <option value="ADVISORY">Advisory</option>
-            <option value="PROHIBITION">Prohibition</option>
-            <option value="CONDITIONAL">Conditional</option>
-          </select>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={typeFilter}
+              onChange={(e) => setTypeFilter(e.target.value)}
+              className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white"
+            >
+              <option value="ALL">All Types</option>
+              <option value="MANDATORY">Mandatory</option>
+              <option value="ADVISORY">Advisory</option>
+              <option value="PROHIBITION">Prohibition</option>
+              <option value="CONDITIONAL">Conditional</option>
+            </select>
+            <ExportButtons rows={filtered} filenameBase="obligations_export" />
+          </div>
         }
         className="mb-6"
       >
@@ -151,6 +223,7 @@ export default function ObligationsPage() {
                   <th className="py-3 pr-4">Entity</th>
                   <th className="py-3 pr-4">Deadline</th>
                   <th className="py-3 pr-4">Citation</th>
+                  <th className="py-3 pr-4">Confidence</th>
                   <th className="py-3 pr-4">Page</th>
                 </tr>
               </thead>
@@ -161,11 +234,12 @@ export default function ObligationsPage() {
                     onClick={() => setSelectedId(o.id)}
                     className={`cursor-pointer ${selectedId === o.id ? 'bg-emerald-500/10' : 'hover:bg-slate-800/60'}`}
                   >
-                    <td className="py-3 pr-4 text-white max-w-md truncate">{o.requirement}</td>
+                    <td className="py-3 pr-4 text-white min-w-[260px] max-w-xl whitespace-normal break-words leading-relaxed align-top">{o.requirement}</td>
                     <td className="py-3 pr-4"><StatusBadge value={o.obligation_type} /></td>
                     <td className="py-3 pr-4 text-slate-300">{o.applicable_entity || 'Unspecified'}</td>
                     <td className="py-3 pr-4 text-slate-400">{o.deadline_text || o.deadline_date || o.deadline_type}</td>
                     <td className="py-3 pr-4"><StatusBadge value={o.citation_status} /></td>
+                    <td className="py-3 pr-4"><ConfidenceBadge score={(o as any).confidence_score} /></td>
                     <td className="py-3 pr-4 text-slate-400">{o.source_page_number || '—'}</td>
                   </tr>
                 ))}

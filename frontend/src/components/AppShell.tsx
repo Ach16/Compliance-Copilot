@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import {
   LayoutDashboard,
   FileText,
@@ -16,8 +16,13 @@ import {
   Menu,
   X,
   Scale,
+  LogOut,
+  UserCheck,
+  Eye,
+  MessageSquareText,
 } from 'lucide-react';
 import { apiGet } from '@/lib/api';
+import { usePersona } from '@/lib/persona';
 
 const NAV_GROUPS = [
   {
@@ -42,6 +47,7 @@ const NAV_GROUPS = [
     items: [
       { href: '/remediation', label: 'Remediation Tracking', icon: RefreshCw },
       { href: '/traceability', label: 'Traceability & Audit', icon: History },
+      { href: '/policy-qa', label: 'Employee Policy Q&A', icon: MessageSquareText },
     ],
   },
 ];
@@ -56,14 +62,35 @@ export function AppShell({
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
+  const router = useRouter();
+  const { persona, ready, signOut } = usePersona();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [engineActive, setEngineActive] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    if (ready && !persona) {
+      router.replace('/login');
+    }
+  }, [ready, persona, router]);
 
   useEffect(() => {
     apiGet<{ analysis_engine_active: boolean }>('/api/health')
       .then((h) => setEngineActive(h.analysis_engine_active))
       .catch(() => setEngineActive(false));
   }, []);
+
+  if (!ready || !persona) {
+    return (
+      <div className="min-h-screen bg-[#020617] text-slate-400 flex items-center justify-center text-sm">
+        Loading workspace...
+      </div>
+    );
+  }
+
+  const handleSwitchPersona = () => {
+    signOut();
+    router.push('/login');
+  };
 
   return (
     <div className="min-h-screen bg-[#020617] text-white">
@@ -82,17 +109,17 @@ export function AppShell({
           </div>
           <div>
             <div className="text-lg sm:text-xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 to-cyan-400 leading-tight">
-              Compliance Copilot
+              VigilantAI
             </div>
             <p className="text-[10px] uppercase tracking-widest text-slate-400 font-semibold">
-              Regulatory Intelligence Platform
+              Regulatory Intelligence &amp; Governance
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-3">
           <div className="hidden sm:flex items-center gap-2 text-xs text-slate-400 bg-slate-900/80 px-3 py-1.5 rounded-lg border border-white/5">
-            <span>Compliance Copilot</span>
+            <span>VigilantAI</span>
             <span>/</span>
             <span className="text-emerald-400 font-medium">{title}</span>
           </div>
@@ -161,14 +188,39 @@ export function AppShell({
             ))}
           </nav>
 
-          <div className="pt-4 border-t border-white/5 text-[11px] text-slate-400 leading-relaxed px-2">
-            Automated analysis supports review; compliance officers retain final decision authority.
+          <div className="pt-4 border-t border-white/5 space-y-3">
+            <div className="p-3 rounded-xl bg-slate-900/90 border border-slate-800">
+              <div className="flex items-center gap-2 mb-1">
+                <UserCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span className="text-xs font-semibold text-white truncate">{persona.name}</span>
+              </div>
+              <div className="text-[11px] text-slate-400 mb-2">{persona.badge}</div>
+              <button
+                type="button"
+                onClick={handleSwitchPersona}
+                className="w-full py-1.5 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-medium text-slate-200 flex items-center justify-center gap-1.5 transition-colors"
+              >
+                <LogOut className="w-3 h-3" />
+                Switch Persona
+              </button>
+            </div>
+            <div className="text-[11px] text-slate-400 leading-relaxed px-2">
+              Automated analysis supports review; compliance officers retain final decision authority.
+            </div>
           </div>
         </aside>
 
         {/* Main Content Area */}
         <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8">
           <div className="max-w-[1500px] mx-auto bg-[#0f172a] rounded-3xl p-6 sm:p-8 border border-slate-700/80 shadow-2xl">
+            {!persona.canMutate && (
+              <div className="mb-6 px-4 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-300 text-xs flex items-center gap-2">
+                <Eye className="w-4 h-4 text-amber-400 shrink-0" />
+                <span>
+                  <strong>Internal Auditor (Read-Only Assurance):</strong> You can inspect all dashboards, traceability, and export CSV/JSON reports. Modifications and approvals are disabled.
+                </span>
+              </div>
+            )}
             <div className="mb-8 pb-6 border-b border-white/5">
               <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">
                 {title}

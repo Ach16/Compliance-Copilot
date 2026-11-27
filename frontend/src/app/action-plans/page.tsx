@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { ClipboardList, Play } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
-import { EmptyState, GlassCard, StatusBadge } from '@/components/ui';
+import { ConfidenceBadge, EmptyState, ExportButtons, GlassCard, StatusBadge } from '@/components/ui';
 import { apiGet, apiPost } from '@/lib/api';
 
 export default function ActionPlansPage() {
@@ -43,6 +43,8 @@ export default function ActionPlansPage() {
       const sum = await apiPost<any>('/api/actions/generate', {
         document_id: selectedDocId,
         finding_ids: findings.map((f) => f.id),
+        force_regenerate: actions.length > 0 || amendments.length > 0,
+        repository_complete: true,
         generate_amendments: true,
       });
       setMsg(`Generated ${sum.actions_created} action draft(s) and ${sum.amendments_created} policy amendment draft(s).`);
@@ -88,7 +90,10 @@ export default function ActionPlansPage() {
       {err && <div className="mb-4 p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-300 text-sm">{err}</div>}
 
       <div className="grid grid-cols-1 gap-6">
-        <GlassCard title={`Draft Corrective Actions (${actions.length})`}>
+        <GlassCard
+          title={`Draft Corrective Actions (${actions.length})`}
+          action={<ExportButtons rows={actions} filenameBase="corrective_actions_export" />}
+        >
           {actions.length === 0 ? (
             <EmptyState icon={ClipboardList} title="No corrective action drafts yet" description="Run Gap Analysis first, then click Generate Action Plans." />
           ) : (
@@ -100,6 +105,7 @@ export default function ActionPlansPage() {
                     <th className="py-3 pr-4">Department</th>
                     <th className="py-3 pr-4">Owner Role</th>
                     <th className="py-3 pr-4">Priority</th>
+                    <th className="py-3 pr-4">Confidence</th>
                     <th className="py-3 pr-4">Suggested Due</th>
                     <th className="py-3 pr-4">Review State</th>
                   </tr>
@@ -107,10 +113,11 @@ export default function ActionPlansPage() {
                 <tbody className="divide-y divide-white/5">
                   {actions.map((a) => (
                     <tr key={a.id} className="hover:bg-slate-800/50">
-                      <td className="py-3 pr-4 text-white font-medium">{a.action_title || a.action_description.slice(0, 65)}</td>
+                      <td className="py-3 pr-4 text-white font-medium min-w-[240px] max-w-xl whitespace-normal break-words leading-relaxed align-top">{a.action_title || a.action_description}</td>
                       <td className="py-3 pr-4 text-slate-300">{a.department || '—'}</td>
                       <td className="py-3 pr-4 text-slate-300">{a.owner_role || '—'}</td>
                       <td className="py-3 pr-4 text-slate-300">{a.priority || '—'}</td>
+                      <td className="py-3 pr-4"><ConfidenceBadge score={a.confidence_score} /></td>
                       <td className="py-3 pr-4 text-slate-400">{a.suggested_due_date || '—'}</td>
                       <td className="py-3 pr-4"><StatusBadge value={a.review_state} /></td>
                     </tr>
@@ -121,16 +128,28 @@ export default function ActionPlansPage() {
           )}
         </GlassCard>
 
-        <GlassCard title={`Policy Amendment Drafts (${amendments.length})`}>
+        <GlassCard
+          title={`Policy Amendment Drafts (${amendments.length})`}
+          action={<ExportButtons rows={amendments} filenameBase="policy_amendments_export" />}
+        >
           {amendments.length === 0 ? (
             <EmptyState icon={ClipboardList} title="No policy amendment drafts" description="Amendment proposals appear here when gaps require policy updates." />
           ) : (
             <div className="space-y-4">
-              {amendments.map((am) => (
+              {[...amendments]
+                .sort((a, b) => {
+                  const aDraft = a.amendment_type !== 'MANUAL_REVIEW_REQUIRED' ? 0 : 1;
+                  const bDraft = b.amendment_type !== 'MANUAL_REVIEW_REQUIRED' ? 0 : 1;
+                  return aDraft - bDraft;
+                })
+                .map((am) => (
                 <div key={am.id} className="p-4 rounded-xl bg-slate-900/70 border border-slate-700 space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <div className="font-semibold text-white text-sm">{am.amendment_title}</div>
-                    <StatusBadge value={am.review_state} />
+                    <div className="flex items-center gap-1.5">
+                      <ConfidenceBadge score={am.confidence_score} />
+                      <StatusBadge value={am.review_state} />
+                    </div>
                   </div>
                   <div className="text-xs text-slate-400">Section: {am.target_section || 'N/A'} · Type: {am.amendment_type}</div>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2">
@@ -140,9 +159,19 @@ export default function ActionPlansPage() {
                     </div>
                     <div className="p-3 rounded-lg bg-emerald-950/20 border border-emerald-500/20 text-xs text-slate-200">
                       <div className="text-emerald-400 uppercase mb-1">Proposed Draft Wording</div>
-                      {am.proposed_wording || '—'}
+                      {am.proposed_wording || (
+                        <span className="text-amber-300/90">
+                          {am.amendment_rationale || am.review_notes || 'Pending manual review before drafting policy wording.'}
+                        </span>
+                      )}
                     </div>
                   </div>
+                  {am.proposed_wording && am.amendment_rationale && (
+                    <div className="text-xs text-slate-400 pt-1">
+                      <span className="text-slate-500 uppercase mr-1.5">Rationale:</span>
+                      {am.amendment_rationale}
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

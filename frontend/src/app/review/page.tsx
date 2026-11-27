@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
-import { EmptyState, GlassCard, StatusBadge } from '@/components/ui';
+import { ConfidenceBadge, EmptyState, ExportButtons, GlassCard, StatusBadge } from '@/components/ui';
 import { apiGet, apiPost } from '@/lib/api';
 
 export default function ReviewPage() {
@@ -117,7 +117,10 @@ export default function ReviewPage() {
       </div>
 
       {tab === 'audit' ? (
-        <GlassCard title="Append-Only Audit Log">
+        <GlassCard
+          title="Append-Only Audit Log"
+          action={<ExportButtons rows={audit} filenameBase="review_audit_log_export" />}
+        >
           {audit.length === 0 ? (
             <EmptyState icon={ShieldCheck} title="No audit events yet" description="Officer review decisions will appear here." />
           ) : (
@@ -155,7 +158,11 @@ export default function ReviewPage() {
         </GlassCard>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <GlassCard title="Review Queue" className="lg:col-span-2">
+          <GlassCard
+            title="Review Queue"
+            className="lg:col-span-2"
+            action={<ExportButtons rows={currentList} filenameBase={`review_${tab}_export`} />}
+          >
             <div className="space-y-2 max-h-[500px] overflow-y-auto pr-1">
               {currentList.map((item) => {
                 const isSel = selectedItem?.id === item.id;
@@ -177,7 +184,10 @@ export default function ReviewPage() {
                   >
                     <div className="flex items-center justify-between gap-2 mb-1.5">
                       <span className="text-xs text-slate-400 font-mono">#{item.id.slice(0, 8)} · v{item.review_version}</span>
-                      <StatusBadge value={item.review_state} />
+                      <div className="flex items-center gap-1.5">
+                        <ConfidenceBadge score={item.confidence_score} />
+                        <StatusBadge value={item.review_state} />
+                      </div>
                     </div>
                     <div className="text-sm font-medium text-white">{title}</div>
                   </div>

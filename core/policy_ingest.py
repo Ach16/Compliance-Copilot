@@ -34,7 +34,7 @@ from utils.logger import get_logger
 
 logger = get_logger("core.policy_ingest")
 
-SUPPORTED_POLICY_EXTENSIONS = {".pdf", ".txt"}
+SUPPORTED_POLICY_EXTENSIONS = {".pdf", ".txt", ".csv", ".json", ".md"}
 
 
 class PolicyIngestionStatus(str, Enum):
@@ -71,7 +71,7 @@ def _sanitize_policy_filename(filename: str) -> str:
     if suffix == ".pdf":
         return sanitize_filename(base)
     stem = sanitize_filename(Path(base).stem).removesuffix(".pdf")
-    return f"{stem}.txt"
+    return f"{stem}{suffix}"
 
 
 def _store_policy_file_safely(
@@ -91,7 +91,7 @@ def _store_policy_file_safely(
         if not dest.is_relative_to(resolved_dir):
             raise ValidationError("Unsafe target policy path detected.")
         if dest.exists():
-            dest = (resolved_dir / f"{Path(safe_name).stem}_{file_hash[:8]}.txt").resolve()
+            dest = (resolved_dir / f"{Path(safe_name).stem}_{file_hash[:8]}{suffix}").resolve()
     if isinstance(source, bytes):
         dest.write_bytes(source)
     else:

@@ -6,9 +6,16 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable
 from typing import Any, TypeVar
 
-from google import genai
-from google.genai import errors as genai_errors
-from google.genai import types
+try:
+    from google import genai
+    from google.genai import errors as genai_errors
+    from google.genai import types
+    _GENAI_AVAILABLE = True
+except ImportError:
+    genai = None  # type: ignore[assignment]
+    genai_errors = None  # type: ignore[assignment]
+    types = None  # type: ignore[assignment]
+    _GENAI_AVAILABLE = False
 from pydantic import BaseModel
 
 from ai.llm_utils import LLMCache, build_cache_key, execute_with_retry, sanitize_error_message
@@ -98,6 +105,7 @@ class GeminiLLMClient(LLMClient):
         api_key: str | None,
         model: str,
         *,
+        fallback_api_key: str | None = None,
         temperature: float = 0.1,
         max_output_tokens: int = 4096,
         timeout_seconds: int = 60,
@@ -105,12 +113,15 @@ class GeminiLLMClient(LLMClient):
         client: Any = None,
     ) -> None:
         self._api_key = api_key.strip() if api_key and api_key.strip() else None
+        fb_clean = fallback_api_key.strip() if fallback_api_key and fallback_api_key.strip() else None
+        self._fallback_api_key = fb_clean if fb_clean and fb_clean != self._api_key else None
         self._model = model
         self._temperature = temperature
         self._max_output_tokens = max_output_tokens
         self._timeout_seconds = timeout_seconds
         self._enabled = enabled
         self._client: Any = client
+        self._fallback_client: Any = None
 
         if self._client is None and self.is_available():
             self._init_client()
@@ -119,6 +130,8 @@ class GeminiLLMClient(LLMClient):
         if self._client is not None:
             return
         if not self.is_available():
+            return
+        if not _GENAI_AVAILABLE or genai is None or types is None:
             return
         timeout_ms = max(1, int(self._timeout_seconds * 1000))
         self._client = genai.Client(
@@ -144,12 +157,16 @@ class GeminiLLMClient(LLMClient):
         return bool(self._api_key)
 
     def is_available(self) -> bool:
-        return self._enabled and self.is_api_key_configured()
+        return _GENAI_AVAILABLE and self._enabled and self.is_api_key_configured()
 
     def is_client_initialized(self) -> bool:
         return self._client is not None
 
     def _ensure_client(self) -> Any:
+        if not _GENAI_AVAILABLE:
+            raise LLMNotConfiguredError(
+                "google-genai package is not installed. Run: pip install google-genai"
+            )
         if not self._enabled:
             raise LLMProviderError("LLM service is disabled (LLM_ENABLED=false).")
         if not self.is_api_key_configured():
@@ -184,7 +201,7 @@ class GeminiLLMClient(LLMClient):
         max_output_tokens: int | None,
         response_mime_type: str | None,
         response_schema: type[BaseModel] | None,
-    ) -> types.GenerateContentConfig:
+    ) -> Any:
         kwargs: dict[str, Any] = {
             "temperature": self._temperature if temperature is None else temperature,
             "max_output_tokens": (
@@ -201,7 +218,9 @@ class GeminiLLMClient(LLMClient):
                 kwargs["response_mime_type"] = "application/json"
             else:
                 kwargs["response_schema"] = response_schema
-        return types.GenerateContentConfig(**kwargs)
+        if types is not None:
+            return types.GenerateContentConfig(**kwargs)
+        return kwargs
 
     def generate_raw(
         self,
@@ -227,54 +246,91 @@ class GeminiLLMClient(LLMClient):
                 contents=prompt,
                 config=config,
             )
-        except genai_errors.APIError as exc:
-            code = getattr(exc, "code", None)
-            err_str = str(exc).lower()
-            # If a model is deprecated/unavailable (404), attempt graceful fallback cascade
-            if (code == 404 or "not available" in err_str or "not found" in err_str):
-                fallback_models = [m for m in ("gemini-3.5-flash", "gemini-3.8-flash", "gemini-3.1-flash-lite") if m != self._model]
-                fallback_success = False
-                for fb_model in fallback_models:
-                    logger.warning(
-                        "Model '%s' returned %s. Retrying with fallback model '%s'...",
-                        self._model,
-                        code or "error",
-                        fb_model,
+        except Exception as exc:
+            if genai_errors is not None and isinstance(exc, genai_errors.APIError):
+                code = getattr(exc, "code", None)
+                err_str = str(exc).lower()
+                # If a model is deprecated/unavailable (404) or timed out (504), attempt graceful fallback cascade.
+                # Note: 429/503 are transient and handled by execute_with_retry backoff,
+                # unless a distinct GEMINI_API_KEY_FALLBACK is configured for 429 rate-limit/quota failover.
+                if (
+                    self._fallback_api_key
+                    and _GENAI_AVAILABLE
+                    and genai is not None
+                    and types is not None
+                    and (
+                        code == 429
+                        or "resource_exhausted" in err_str
+                        or "rate limit" in err_str
+                        or "quota" in err_str
                     )
-                    try:
-                        response = client.models.generate_content(
-                            model=fb_model,
-                            contents=prompt,
-                            config=config,
+                ):
+                    logger.warning(
+                        "Primary Gemini API key hit rate limit/quota (%s); retrying with GEMINI_API_KEY_FALLBACK.",
+                        code or "429",
+                    )
+                    if self._fallback_client is None:
+                        timeout_ms = max(1, int(self._timeout_seconds * 1000))
+                        self._fallback_client = genai.Client(
+                            api_key=self._fallback_api_key,
+                            http_options=types.HttpOptions(timeout=timeout_ms),
                         )
-                        fallback_success = True
-                        break
-                    except Exception as fb_exc:
-                        logger.warning("Fallback model '%s' failed: %s", fb_model, fb_exc)
-                if not fallback_success:
-                    raise exc
-            # If a model rejects `response_schema`, fall back to JSON mime type + Pydantic validation
-            elif (
-                response_schema is not None
-                and getattr(exc, "code", None) == 400
-                and "schema" in err_str
-            ):
-                logger.warning(
-                    "Model '%s' rejected response_schema; falling back to JSON mime type.",
-                    self._model,
-                )
-                fallback_config = self._build_config(
-                    system_instruction=system_instruction,
-                    temperature=temperature,
-                    max_output_tokens=max_output_tokens,
-                    response_mime_type=response_mime_type or "application/json",
-                    response_schema=None,
-                )
-                response = client.models.generate_content(
-                    model=self._model,
-                    contents=prompt,
-                    config=fallback_config,
-                )
+                    response = self._fallback_client.models.generate_content(
+                        model=self._model,
+                        contents=prompt,
+                        config=config,
+                    )
+                elif (
+                    code in (404, 504)
+                    or "not available" in err_str
+                    or "not found" in err_str
+                    or "deadline" in err_str
+                ):
+                    fallback_models = [m for m in ("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.8-flash") if m != self._model]
+                    fallback_success = False
+                    for fb_model in fallback_models:
+                        logger.warning(
+                            "Model '%s' returned %s. Retrying with fallback model '%s'...",
+                            self._model,
+                            code or "error",
+                            fb_model,
+                        )
+                        try:
+                            response = client.models.generate_content(
+                                model=fb_model,
+                                contents=prompt,
+                                config=config,
+                            )
+                            fallback_success = True
+                            break
+                        except Exception as fb_exc:
+                            logger.warning("Fallback model '%s' failed: %s", fb_model, fb_exc)
+                    if not fallback_success:
+                        raise exc
+                # If a model rejects `response_schema`, fall back to JSON mime type + Pydantic validation
+                elif (
+                    response_schema is not None
+                    and getattr(exc, "code", None) == 400
+                    and "schema" in err_str
+                ):
+                    logger.warning(
+                        "Model '%s' rejected response_schema; falling back to JSON mime type.",
+                        self._model,
+                    )
+                    fallback_config = self._build_config(
+                        system_instruction=system_instruction,
+                        temperature=temperature,
+                        max_output_tokens=max_output_tokens,
+                        response_mime_type=response_mime_type or "application/json",
+                        response_schema=None,
+                    )
+                    response = client.models.generate_content(
+                        model=self._model,
+                        contents=prompt,
+                        config=fallback_config,
+                    )
+                else:
+                    raise
             else:
                 raise
 
@@ -621,9 +677,11 @@ class LLMService:
         api_key_ok = self._client.is_api_key_configured()
         enabled = self._settings.llm_enabled
         initialized = self._client.is_client_initialized()
-        available = enabled and api_key_ok and initialized
+        available = _GENAI_AVAILABLE and enabled and api_key_ok and initialized
 
-        if not enabled:
+        if not _GENAI_AVAILABLE:
+            status_msg = "google-genai package not installed. Run: pip install google-genai"
+        elif not enabled:
             status_msg = "LLM service is disabled via LLM_ENABLED=false."
         elif not api_key_ok:
             status_msg = (
@@ -670,6 +728,7 @@ def get_llm_client(settings: Settings | None = None) -> LLMClient:
     )
     return GeminiLLMClient(
         api_key=resolved.gemini_api_key,
+        fallback_api_key=resolved.gemini_api_key_fallback,
         model=resolved.gemini_model,
         temperature=resolved.gemini_temperature,
         max_output_tokens=resolved.gemini_max_output_tokens,

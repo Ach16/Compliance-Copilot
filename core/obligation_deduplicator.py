@@ -6,7 +6,7 @@ import hashlib
 import json
 
 from pydantic import BaseModel, Field
-from rapidfuzz import fuzz
+from utils.fuzzy_compat import fuzz
 
 from config.settings import get_settings
 from database.schemas import DeadlineType, ObligationRecord, ObligationType

@@ -1,0 +1,13 @@
+Department,Head / owner role,Key responsibilities,Policies owned,Escalation to
+Compliance,Chief Compliance Officer,"Regulatory compliance, data protection oversight, regulatory returns, breach notifications decisions",Data Protection Policy,MD and CEO; Board Risk Committee
+Information Security,CISO,"Security programme, SOC, incident response, vulnerability management, security architecture review",Information Security Policy; Incident Management Policy,CIO; Board IT Strategy Committee
+Technology,Chief Information Officer / Head of Technology,"Core banking, infrastructure, applications, DR, cloud, secure development",None (supports IS-002),MD and CEO
+Operations,Head of Operations,"Branch and back-office operations, records management, disposal exercise",Data Retention Policy,COO
+Procurement,Head of Procurement,"Vendor register, sourcing, commercial terms",Third-Party Risk Management Policy,CFO
+Legal,General Counsel,"Contract review, regulatory interpretation, legal holds, litigation",None,MD and CEO
+Retail Banking,Head of Retail Banking,"Account opening, customer consent capture, minor accounts, branch network",Minor Account Procedure,Executive Director - Retail
+Customer Service,Head of Customer Service,"Customer grievances, call centre, rights requests intake",Grievance Redressal Procedure,Executive Director - Retail
+Human Resources,Chief People Officer,"Joiner-mover-leaver process, staff training tracking, employee data",HR Policies,MD and CEO
+Operational Risk,Head of Operational Risk,"Control register, risk and control self-assessments, key risk indicators",Operational Risk Framework,Chief Risk Officer
+Internal Audit,Chief Audit Executive,"Independent assurance, audit of IT and compliance",Internal Audit Charter,Audit Committee of the Board
+SOC,SOC Manager,"Monitoring, SIEM, incident register, triage",None,CISO

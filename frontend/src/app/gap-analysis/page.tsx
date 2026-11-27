@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle, Play } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
-import { EmptyState, GlassCard, StatusBadge } from '@/components/ui';
+import { ConfidenceBadge, EmptyState, ExportButtons, GlassCard, StatusBadge } from '@/components/ui';
 import { apiGet, apiPost } from '@/lib/api';
 
 export default function GapAnalysisPage() {
@@ -81,7 +81,19 @@ export default function GapAnalysisPage() {
       {msg && <div className="mb-4 p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-sm">{msg}</div>}
       {err && <div className="mb-4 p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-300 text-sm">{err}</div>}
 
-      <GlassCard title={`Compliance Findings (${findings.length})`} className="mb-6">
+      <GlassCard
+        title={`Compliance Findings (${findings.length})`}
+        className="mb-6"
+        action={
+          <ExportButtons
+            rows={findings.map((f) => ({
+              ...f,
+              obligation_requirement: obligations[f.obligation_id]?.requirement || '',
+            }))}
+            filenameBase="gap_findings_export"
+          />
+        }
+      >
         {findings.length === 0 ? (
           <EmptyState icon={AlertTriangle} title="No gap findings yet" description="Run Gap Analysis above after extracting obligations." />
         ) : (
@@ -93,6 +105,7 @@ export default function GapAnalysisPage() {
                   <th className="py-3 pr-4">Status</th>
                   <th className="py-3 pr-4">Severity</th>
                   <th className="py-3 pr-4">Score</th>
+                  <th className="py-3 pr-4">Confidence</th>
                   <th className="py-3 pr-4">Priority</th>
                   <th className="py-3 pr-4">Review State</th>
                 </tr>
@@ -104,10 +117,11 @@ export default function GapAnalysisPage() {
                     onClick={() => setSelectedId(f.id)}
                     className={`cursor-pointer ${selectedId === f.id ? 'bg-emerald-500/10' : 'hover:bg-slate-800/50'}`}
                   >
-                    <td className="py-3 pr-4 text-white max-w-md truncate">{obligations[f.obligation_id]?.requirement || f.obligation_id}</td>
+                    <td className="py-3 pr-4 text-white min-w-[260px] max-w-xl whitespace-normal break-words leading-relaxed align-top">{obligations[f.obligation_id]?.requirement || f.obligation_id}</td>
                     <td className="py-3 pr-4"><StatusBadge value={f.status} /></td>
                     <td className="py-3 pr-4"><StatusBadge value={f.severity} /></td>
                     <td className="py-3 pr-4 text-slate-200 font-semibold">{f.severity_score ?? 0}</td>
+                    <td className="py-3 pr-4"><ConfidenceBadge score={f.confidence_score} /></td>
                     <td className="py-3 pr-4 text-slate-300">{f.review_priority_level} (P{f.review_priority})</td>
                     <td className="py-3 pr-4"><StatusBadge value={f.review_state} /></td>
                   </tr>

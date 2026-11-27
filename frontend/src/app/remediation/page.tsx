@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { RefreshCw, Upload, CheckCircle2 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
-import { EmptyState, GlassCard, StatusBadge } from '@/components/ui';
+import { EmptyState, ExportButtons, GlassCard, StatusBadge } from '@/components/ui';
 import { API_BASE, apiGet, apiPost, apiUpload } from '@/lib/api';
 
 export default function RemediationPage() {
@@ -130,7 +130,10 @@ export default function RemediationPage() {
         </GlassCard>
       ) : (
         <div className="space-y-6">
-          <GlassCard title="Approved Remediation Queue">
+          <GlassCard
+            title="Approved Remediation Queue"
+            action={<ExportButtons rows={actions} filenameBase="remediation_actions_export" />}
+          >
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <thead>
@@ -149,8 +152,8 @@ export default function RemediationPage() {
                       onClick={() => setSelectedId(a.id)}
                       className={`cursor-pointer ${active?.id === a.id ? 'bg-emerald-500/10' : 'hover:bg-slate-800/50'}`}
                     >
-                      <td className="py-3 pr-4 text-white font-medium">
-                        {a.approved_action_title || a.action_title || a.action_description.slice(0, 55)}
+                      <td className="py-3 pr-4 text-white font-medium min-w-[240px] max-w-xl whitespace-normal break-words leading-relaxed align-top">
+                        {a.approved_action_title || a.action_title || a.action_description}
                       </td>
                       <td className="py-3 pr-4"><StatusBadge value={a.remediation_status} /></td>
                       <td className="py-3 pr-4 text-slate-300">{a.progress_percentage}%</td>

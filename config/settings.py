@@ -119,6 +119,7 @@ class Settings:
     gemini_max_output_tokens: int = 4096
     gemini_timeout_seconds: int = 60
     gemini_max_retries: int = 3
+    gemini_api_key_fallback: str | None = field(default=None, repr=False)
     llm_provider: str = "gemini"
     llm_enabled: bool = True
     llm_cache_enabled: bool = True
@@ -259,6 +260,7 @@ def load_settings(env_file: Path | None = None) -> Settings:
     return Settings(
         project_root=PROJECT_ROOT,
         gemini_api_key=_normalize_optional_secret(os.getenv("GEMINI_API_KEY")),
+        gemini_api_key_fallback=_normalize_optional_secret(os.getenv("GEMINI_API_KEY_FALLBACK")),
         gemini_model=gemini_model,
         gemini_temperature=_parse_float_range(
             "GEMINI_TEMPERATURE", 0.1, min_value=0.0, max_value=2.0

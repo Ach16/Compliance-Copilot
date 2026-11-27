@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from pydantic import BaseModel, Field
-from rapidfuzz import fuzz
+from utils.fuzzy_compat import fuzz
 
 from ai.models import SupportingEvidenceItem
 from config.settings import get_settings

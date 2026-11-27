@@ -16,8 +16,8 @@ from utils.exceptions import LLMNotConfiguredError
 def test_required_project_directories_exist() -> None:
     """Verify core project directories and data subdirectories exist."""
     expected_dirs = [
-        PROJECT_ROOT / "app" / "pages",
-        PROJECT_ROOT / "app" / "components",
+        PROJECT_ROOT / "api",
+        PROJECT_ROOT / "frontend" / "src" / "app",
         PROJECT_ROOT / "core",
         PROJECT_ROOT / "database" / "repositories",
         PROJECT_ROOT / "ai" / "prompts",
@@ -114,30 +114,11 @@ def test_missing_gemini_key_does_not_crash_initialization(
         "core.scoring",
         "core.actions",
         "core.llm",
-        "app",
-        "app.components",
-        "app.components.sidebar",
-        "app.components.metrics",
-        "app.components.tables",
+        "api",
+        "api.main",
     ],
 )
 def test_application_modules_import_cleanly(module_name: str) -> None:
     """Verify all foundational modules import without syntax or circular-import errors."""
     imported = importlib.import_module(module_name)
     assert imported is not None
-
-
-def test_streamlit_entrypoint_and_pages_exist() -> None:
-    """Verify Streamlit entry script and all six multipage files exist."""
-    expected_files = [
-        PROJECT_ROOT / "run.py",
-        PROJECT_ROOT / "app" / "main.py",
-        PROJECT_ROOT / "app" / "pages" / "1_Overview.py",
-        PROJECT_ROOT / "app" / "pages" / "2_Documents.py",
-        PROJECT_ROOT / "app" / "pages" / "3_Obligations.py",
-        PROJECT_ROOT / "app" / "pages" / "4_Gap_Analysis.py",
-        PROJECT_ROOT / "app" / "pages" / "5_Review.py",
-        PROJECT_ROOT / "app" / "pages" / "6_Traceability.py",
-    ]
-    for file_path in expected_files:
-        assert Path(file_path).is_file(), f"Expected Streamlit file missing: {file_path}"

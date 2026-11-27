@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import { Download } from 'lucide-react';
 
 const BADGE_STYLES: Record<string, string> = {
   // Green
@@ -59,6 +60,27 @@ export function StatusBadge({ value }: { value?: string | null }) {
   );
 }
 
+export function ConfidenceBadge({ score }: { score?: number | null }) {
+  if (score === null || score === undefined || Number.isNaN(score)) {
+    return <span className="text-slate-500">—</span>;
+  }
+  const pct = Math.max(0, Math.min(100, Math.round(score)));
+  const cls =
+    pct >= 85
+      ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+      : pct >= 60
+      ? 'bg-amber-500/10 text-amber-400 border-amber-500/20'
+      : 'bg-red-500/10 text-red-400 border-red-500/20';
+  return (
+    <span
+      className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold border whitespace-nowrap ${cls}`}
+      title={`Confidence score: ${pct}%`}
+    >
+      {pct}%
+    </span>
+  );
+}
+
 export function GlassCard({
   title,
   action,
@@ -101,6 +123,87 @@ export function EmptyState({
       </div>
       <div className="text-sm font-semibold text-slate-200">{title}</div>
       <div className="text-xs text-slate-400 mt-1 max-w-sm">{description}</div>
+    </div>
+  );
+}
+
+function escapeCsvCell(val: unknown): string {
+  if (val === null || val === undefined) return '';
+  const raw = typeof val === 'object' ? JSON.stringify(val) : String(val);
+  if (raw.includes('"') || raw.includes(',') || raw.includes('\n') || raw.includes('\r')) {
+    return `"${raw.replace(/"/g, '""')}"`;
+  }
+  return raw;
+}
+
+function triggerDownload(content: string, filename: string, mimeType: string) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+export function ExportButtons({
+  rows,
+  filenameBase,
+  disabled = false,
+}: {
+  rows: Record<string, any>[];
+  filenameBase: string;
+  disabled?: boolean;
+}) {
+  const isDisabled = disabled || !rows || rows.length === 0;
+
+  const handleExportCsv = () => {
+    if (isDisabled) return;
+    const headerSet = new Set<string>();
+    for (const row of rows) {
+      Object.keys(row || {}).forEach((k) => headerSet.add(k));
+    }
+    const headers = Array.from(headerSet);
+    const lines = [
+      headers.map(escapeCsvCell).join(','),
+      ...rows.map((r) => headers.map((h) => escapeCsvCell(r?.[h])).join(',')),
+    ];
+    triggerDownload(lines.join('\r\n'), `${filenameBase}.csv`, 'text/csv;charset=utf-8;');
+  };
+
+  const handleExportJson = () => {
+    if (isDisabled) return;
+    triggerDownload(
+      JSON.stringify(rows, null, 2),
+      `${filenameBase}.json`,
+      'application/json;charset=utf-8;'
+    );
+  };
+
+  return (
+    <div className="inline-flex items-center gap-1.5">
+      <button
+        type="button"
+        onClick={handleExportCsv}
+        disabled={isDisabled}
+        title="Download CSV"
+        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs text-slate-200 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+      >
+        <Download className="w-3.5 h-3.5 text-emerald-400" />
+        CSV
+      </button>
+      <button
+        type="button"
+        onClick={handleExportJson}
+        disabled={isDisabled}
+        title="Download JSON"
+        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs text-slate-200 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+      >
+        <Download className="w-3.5 h-3.5 text-cyan-400" />
+        JSON
+      </button>
     </div>
   );
 }

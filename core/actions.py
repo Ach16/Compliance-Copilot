@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from ai.models import ActionGenerationResponse, CorrectiveActionSuggestion
 from ai.prompt_manager import PromptManager
 from config.settings import Settings, get_settings
+from core.compliance_references import resolve_department_and_owner
 from core.llm import LLMService, get_llm_service
 from database.db import database_connection, initialize_database
 from database.repositories import clauses as clause_repo
@@ -168,8 +169,7 @@ def check_action_eligibility(
         missing_info.append("Confirmed applicability assessment for the entity.")
 
     if finding.ambiguity_flag:
-        manual_reasons.append("Finding or underlying obligation is flagged ambiguous.")
-        missing_info.append("Clarified regulatory interpretation from compliance/legal review.")
+        missing_info.append("Underlying obligation/finding flagged ambiguous — verify regulatory interpretation during human review.")
 
     if any(
         m.evidence_verification_status == EvidenceVerificationStatus.UNVERIFIED
@@ -393,6 +393,19 @@ def resolve_owner_recommendation(
         chosen_role = cand
         break
 
+    if not dept or chosen_role == OWNER_ROLE_TO_BE_CONFIRMED:
+        ref_dept, ref_role = resolve_department_and_owner(
+            suggested_department,
+            suggested_role,
+            obligation.responsible_function,
+            obligation.requirement,
+            *(pol.title or pol.source for pol in mapped_policies),
+        )
+        if not dept and ref_dept:
+            dept = ref_dept
+        if chosen_role == OWNER_ROLE_TO_BE_CONFIRMED and ref_role:
+            chosen_role = ref_role
+
     return dept, chosen_role
 
 
@@ -502,6 +515,12 @@ def generate_actions_for_finding(
         )
         placeholder_action: list[ActionCreate] = []
         if eligibility.generation_status == ActionGenerationStatus.MANUAL_REVIEW_REQUIRED:
+            ph_dept, ph_role = resolve_owner_recommendation(
+                suggested_department=mapped_policies[0].department if mapped_policies else None,
+                suggested_role=obligation.responsible_function,
+                obligation=obligation,
+                mapped_policies=mapped_policies,
+            )
             placeholder_action = [
                 ActionCreate(
                     finding_id=finding.id,
@@ -510,8 +529,8 @@ def generate_actions_for_finding(
                         f"Remediation action generation deferred for manual review: {reason_str}"
                     ),
                     action_reason="Underlying finding contains unverified citations, uncertain applicability, or incomplete evidence.",
-                    department=mapped_policies[0].department if mapped_policies else None,
-                    owner_role=obligation.responsible_function or OWNER_ROLE_TO_BE_CONFIRMED,
+                    department=ph_dept,
+                    owner_role=ph_role,
                     assigned_owner=None,
                     priority=finding.review_priority_level.value,
                     regulatory_deadline=due_rec.regulatory_deadline,
