@@ -690,7 +690,7 @@ def test_concurrent_database_initialization_no_race_condition(tmp_path: Path) ->
 
     assert len(results) == num_workers
     for res in results:
-        assert res == concurrent_db.resolve()
+        assert concurrent_db.samefile(res)
 
     with database_connection(concurrent_db) as conn:
         applied = conn.execute(
