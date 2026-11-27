@@ -672,3 +672,32 @@ def test_transaction_rollback_and_connection_closure(temp_db: Path) -> None:
     direct_conn.close()
     with pytest.raises(sqlite3.ProgrammingError):
         direct_conn.execute("SELECT 1;")
+
+
+def test_concurrent_database_initialization_no_race_condition(tmp_path: Path) -> None:
+    """Verify that multiple concurrent workers running initialize_database do not collide or fail."""
+    import concurrent.futures
+
+    concurrent_db = tmp_path / "concurrent" / "regulatory_compliance.db"
+    num_workers = 6
+
+    def worker_init():
+        return initialize_database(db_path=concurrent_db)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=num_workers) as executor:
+        futures = [executor.submit(worker_init) for _ in range(num_workers)]
+        results = [f.result() for f in concurrent.futures.as_completed(futures)]
+
+    assert len(results) == num_workers
+    for res in results:
+        assert res == concurrent_db.resolve()
+
+    with database_connection(concurrent_db) as conn:
+        applied = conn.execute(
+            "SELECT version, name FROM schema_migrations ORDER BY version ASC;"
+        ).fetchall()
+        assert len(applied) == 10
+        # Check no duplicate versions
+        versions = [row["version"] for row in applied]
+        assert len(versions) == len(set(versions))
+

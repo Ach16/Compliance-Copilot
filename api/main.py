@@ -145,6 +145,20 @@ def _dump(obj: Any) -> Any:
 
 
 # ---------------------------------------------------------------------------
+# Root & Health Probes
+# ---------------------------------------------------------------------------
+@app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+def root() -> dict[str, Any]:
+    return {
+        "status": "ok",
+        "service": "AI Regulatory Change & Compliance Copilot API",
+        "version": "1.0.0",
+        "health": "/api/health",
+        "docs": "/docs",
+    }
+
+
+# ---------------------------------------------------------------------------
 # Health (no technical AI/model/provider details exposed)
 # ---------------------------------------------------------------------------
 @app.get("/api/health")

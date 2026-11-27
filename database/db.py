@@ -12,6 +12,11 @@ from utils.date_utils import utc_now_iso
 from utils.exceptions import CopilotError, DatabaseError
 from utils.logger import get_logger
 
+try:
+    from filelock import FileLock
+except ImportError:  # pragma: no cover
+    FileLock = None
+
 logger = get_logger("database.db")
 
 MIGRATIONS_DIR: Path = Path(__file__).resolve().parent / "migrations"
@@ -142,71 +147,101 @@ def initialize_database(
     if not migration_files:
         raise DatabaseError(f"No migration files found in: {resolved_migrations_dir}")
 
-    with transaction(resolved_db) as conn:
-        _ensure_migrations_table(conn)
+    # Use cross-process file lock if available to serialize concurrent startup runs
+    lock_file = resolved_db.parent / f"{resolved_db.stem}_migrations.lock"
+    lock_ctx = FileLock(str(lock_file), timeout=60) if FileLock is not None else contextmanager(lambda: (yield))()
 
-    with database_connection(resolved_db) as conn:
-        applied_versions = _get_applied_migrations(conn)
+    with lock_ctx:
+        with transaction(resolved_db) as conn:
+            _ensure_migrations_table(conn)
 
-    for migration_file in migration_files:
-        version = migration_file.stem.split("_", 1)[0]
-        if version in applied_versions:
-            continue
+        with database_connection(resolved_db) as conn:
+            applied_versions = _get_applied_migrations(conn)
 
-        sql_text = migration_file.read_text(encoding="utf-8")
-        rebuild_mode = sql_text.lstrip().startswith("-- PRAGMA_REBUILD_MODE")
-        statements = _split_sql_statements(sql_text)
+        for migration_file in migration_files:
+            version = migration_file.stem.split("_", 1)[0]
+            if version in applied_versions:
+                continue
 
-        logger.info("Applying database migration %s (%s)...", version, migration_file.name)
-        if rebuild_mode:
-            conn = get_connection(resolved_db)
-            try:
-                conn.execute("PRAGMA foreign_keys = OFF;")
-                conn.execute("PRAGMA legacy_alter_table = ON;")
-                conn.execute("BEGIN IMMEDIATE;")
-                for statement in statements:
-                    conn.execute(statement)
-                fk_violations = conn.execute("PRAGMA foreign_key_check;").fetchall()
-                if fk_violations:
-                    raise DatabaseError(
-                        f"Foreign key check failed during migration {version}: {len(fk_violations)} violation(s)."
+            sql_text = migration_file.read_text(encoding="utf-8")
+            rebuild_mode = sql_text.lstrip().startswith("-- PRAGMA_REBUILD_MODE")
+            statements = _split_sql_statements(sql_text)
+
+            if rebuild_mode:
+                conn = get_connection(resolved_db)
+                try:
+                    conn.execute("PRAGMA foreign_keys = OFF;")
+                    conn.execute("PRAGMA legacy_alter_table = ON;")
+                    conn.execute("BEGIN IMMEDIATE;")
+                    # Atomic concurrency check inside transaction
+                    is_applied = conn.execute(
+                        "SELECT 1 FROM schema_migrations WHERE version = ?;",
+                        (version,),
+                    ).fetchone()
+                    if is_applied:
+                        conn.execute("COMMIT;")
+                        applied_versions.add(version)
+                        logger.info("Migration %s already applied by concurrent worker, skipping.", version)
+                        continue
+
+                    logger.info("Applying database migration %s (%s)...", version, migration_file.name)
+                    for statement in statements:
+                        conn.execute(statement)
+                    fk_violations = conn.execute("PRAGMA foreign_key_check;").fetchall()
+                    if fk_violations:
+                        raise DatabaseError(
+                            f"Foreign key check failed during migration {version}: {len(fk_violations)} violation(s)."
+                        )
+                    conn.execute(
+                        """
+                        INSERT OR IGNORE INTO schema_migrations (version, name, applied_at)
+                        VALUES (?, ?, ?);
+                        """,
+                        (version, migration_file.name, utc_now_iso()),
                     )
-                conn.execute(
-                    """
-                    INSERT INTO schema_migrations (version, name, applied_at)
-                    VALUES (?, ?, ?);
-                    """,
-                    (version, migration_file.name, utc_now_iso()),
-                )
-                conn.execute("COMMIT;")
-            except Exception as exc:
-                try:
-                    if conn.in_transaction:
-                        conn.execute("ROLLBACK;")
-                except sqlite3.Error:
-                    pass
-                if isinstance(exc, DatabaseError):
-                    raise
-                raise DatabaseError(f"Migration {version} failed: {exc}") from exc
-            finally:
-                try:
-                    conn.execute("PRAGMA legacy_alter_table = OFF;")
-                    conn.execute("PRAGMA foreign_keys = ON;")
-                except sqlite3.Error:
-                    pass
-                conn.close()
-        else:
-            with transaction(resolved_db) as conn:
-                for statement in statements:
-                    conn.execute(statement)
-                conn.execute(
-                    """
-                    INSERT INTO schema_migrations (version, name, applied_at)
-                    VALUES (?, ?, ?);
-                    """,
-                    (version, migration_file.name, utc_now_iso()),
-                )
-        logger.info("Applied database migration %s successfully.", version)
+                    conn.execute("COMMIT;")
+                    applied_versions.add(version)
+                    logger.info("Applied database migration %s successfully.", version)
+                except Exception as exc:
+                    try:
+                        if conn.in_transaction:
+                            conn.execute("ROLLBACK;")
+                    except sqlite3.Error:
+                        pass
+                    if isinstance(exc, DatabaseError):
+                        raise
+                    raise DatabaseError(f"Migration {version} failed: {exc}") from exc
+                finally:
+                    try:
+                        conn.execute("PRAGMA legacy_alter_table = OFF;")
+                        conn.execute("PRAGMA foreign_keys = ON;")
+                    except sqlite3.Error:
+                        pass
+                    conn.close()
+            else:
+                with transaction(resolved_db) as conn:
+                    # Atomic concurrency check inside transaction
+                    is_applied = conn.execute(
+                        "SELECT 1 FROM schema_migrations WHERE version = ?;",
+                        (version,),
+                    ).fetchone()
+                    if is_applied:
+                        applied_versions.add(version)
+                        logger.info("Migration %s already applied by concurrent worker, skipping.", version)
+                        continue
+
+                    logger.info("Applying database migration %s (%s)...", version, migration_file.name)
+                    for statement in statements:
+                        conn.execute(statement)
+                    conn.execute(
+                        """
+                        INSERT OR IGNORE INTO schema_migrations (version, name, applied_at)
+                        VALUES (?, ?, ?);
+                        """,
+                        (version, migration_file.name, utc_now_iso()),
+                    )
+                    applied_versions.add(version)
+                    logger.info("Applied database migration %s successfully.", version)
 
     return resolved_db
 
